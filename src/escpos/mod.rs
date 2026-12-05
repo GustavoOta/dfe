@@ -837,35 +837,101 @@ impl Default for EscPosBuilder {
 }
 
 /// Converte uma string UTF-8 para bytes CP850 (code page da impressora).
-/// Caracteres ASCII passam direto; os demais são mapeados para o equivalente CP850.
+///
+/// ASCII passa direto; o resto vai para o byte CP850 equivalente. O que não existe no CP850
+/// vira um parecido (`–` → `-`, `’` → `'`, `…` → `.`) ou some (invisíveis, `™`), e só o que
+/// não tem parecido nenhum (emoji, ideograma) sai como `?`. Acento decomposto (letra + acento
+/// combinante, NFD — comum em descrição colada ou vinda de provedor de GTIN) é juntado antes.
+///
+/// **Um caractere nunca vira mais de um byte**: quem monta o cupom conta colunas por
+/// caractere, e trocar `…` por `...` faria a linha passar da largura e transbordar.
 fn encode_cp850(s: &str) -> Vec<u8> {
-    s.chars().map(|c| {
-        if c.is_ascii() { return c as u8; }
-        match c {
-            'Ç' => 0x80, 'ü' => 0x81, 'é' => 0x82, 'â' => 0x83,
-            'ä' => 0x84, 'à' => 0x85, 'å' => 0x86, 'ç' => 0x87,
-            'ê' => 0x88, 'ë' => 0x89, 'è' => 0x8A, 'ï' => 0x8B,
-            'î' => 0x8C, 'ì' => 0x8D, 'Ä' => 0x8E, 'Å' => 0x8F,
-            'É' => 0x90, 'æ' => 0x91, 'Æ' => 0x92, 'ô' => 0x93,
-            'ö' => 0x94, 'ò' => 0x95, 'û' => 0x96, 'ù' => 0x97,
-            'ÿ' => 0x98, 'Ö' => 0x99, 'Ü' => 0x9A, 'ø' => 0x9B,
-            '£' => 0x9C, 'Ø' => 0x9D, 'á' => 0xA0, 'í' => 0xA1,
-            'ó' => 0xA2, 'ú' => 0xA3, 'ñ' => 0xA4, 'Ñ' => 0xA5,
-            'ª' => 0xA6, 'º' => 0xA7, '¿' => 0xA8, '®' => 0xA9,
-            '½' => 0xAB, '¼' => 0xAC, '«' => 0xAE, '»' => 0xAF,
-            'Á' => 0xB5, 'Â' => 0xB6, 'À' => 0xB7, '©' => 0xB8,
-            '¢' => 0xBD, 'ã' => 0xC6, 'Ã' => 0xC7, 'ð' => 0xD0,
-            'Ð' => 0xD1, 'Ê' => 0xD2, 'Ë' => 0xD3, 'È' => 0xD4,
-            'Í' => 0xD6, 'Î' => 0xD7, 'Ï' => 0xD8, 'Ì' => 0xDE,
-            'Ó' => 0xE0, 'ß' => 0xE1, 'Ô' => 0xE2, 'Ò' => 0xE3,
-            'õ' => 0xE4, 'Õ' => 0xE5, 'µ' => 0xE6, 'Ú' => 0xE9,
-            'Û' => 0xEA, 'Ù' => 0xEB, 'ý' => 0xEC, 'Ý' => 0xED,
-            '°' => 0xF8, '±' => 0xF1, '¶' => 0xF4, '§' => 0xF5,
-            '÷' => 0xF6, '¸' => 0xF7, '¨' => 0xF9, '²' => 0xFD,
-            '³' => 0xFC, '¹' => 0xFB, '·' => 0xFA,
-            _ => b'?',
+    let mut out = Vec::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        let c = match chars.peek().and_then(|&acento| compor_acento(c, acento)) {
+            Some(composto) => {
+                chars.next();
+                composto
+            }
+            None => c,
+        };
+        if let Some(b) = byte_cp850(c) {
+            out.push(b);
         }
-    }).collect()
+    }
+    out
+}
+
+/// Letra + acento combinante → letra acentuada pronta, só para as que o CP850 imprime.
+fn compor_acento(letra: char, acento: char) -> Option<char> {
+    let (bases, prontas) = match acento {
+        '\u{0300}' => ("aeiouAEIOU", "àèìòùÀÈÌÒÙ"),
+        '\u{0301}' => ("aeiouyAEIOUY", "áéíóúýÁÉÍÓÚÝ"),
+        '\u{0302}' => ("aeiouAEIOU", "âêîôûÂÊÎÔÛ"),
+        '\u{0303}' => ("aonAON", "ãõñÃÕÑ"),
+        '\u{0308}' => ("aeiouyAEIOU", "äëïöüÿÄËÏÖÜ"),
+        '\u{0327}' => ("cC", "çÇ"),
+        _ => return None,
+    };
+    let i = bases.chars().position(|b| b == letra)?;
+    prontas.chars().nth(i)
+}
+
+/// Byte CP850 de um caractere; `None` = não imprime nada (invisível ou acento solto).
+fn byte_cp850(c: char) -> Option<u8> {
+    if c.is_ascii() {
+        return Some(c as u8);
+    }
+    let b = match c {
+        // Sem equivalente no CP850: parecido de um byte só (ver regra de largura acima).
+        '\u{00A0}' | '\u{2002}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => b' ',
+        '\u{2010}'..='\u{2015}' | '\u{2212}' => b'-',
+        '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{2032}' => b'\'',
+        '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' | '\u{2033}' => b'"',
+        '\u{2026}' => b'.',
+        '\u{2022}' | '\u{2219}' => 0xFA, // · (ponto médio)
+        '\u{2044}' | '\u{2215}' => b'/',
+        '\u{20AC}' => b'E',
+        // Invisíveis, marcas registradas sem byte e acento combinante solto: somem.
+        '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}' | '\u{2122}'
+        | '\u{2120}' | '\u{0300}'..='\u{036F}' => return None,
+        _ => cp850_tabela(c),
+    };
+    Some(b)
+}
+
+/// Caracteres que existem na tabela CP850 (não ASCII).
+#[rustfmt::skip]
+fn cp850_tabela(c: char) -> u8 {
+    match c {
+        'Ç' => 0x80, 'ü' => 0x81, 'é' => 0x82, 'â' => 0x83,
+        'ä' => 0x84, 'à' => 0x85, 'å' => 0x86, 'ç' => 0x87,
+        'ê' => 0x88, 'ë' => 0x89, 'è' => 0x8A, 'ï' => 0x8B,
+        'î' => 0x8C, 'ì' => 0x8D, 'Ä' => 0x8E, 'Å' => 0x8F,
+        'É' => 0x90, 'æ' => 0x91, 'Æ' => 0x92, 'ô' => 0x93,
+        'ö' => 0x94, 'ò' => 0x95, 'û' => 0x96, 'ù' => 0x97,
+        'ÿ' => 0x98, 'Ö' => 0x99, 'Ü' => 0x9A, 'ø' => 0x9B,
+        '£' => 0x9C, 'Ø' => 0x9D, 'á' => 0xA0, 'í' => 0xA1,
+        'ó' => 0xA2, 'ú' => 0xA3, 'ñ' => 0xA4, 'Ñ' => 0xA5,
+        'ª' => 0xA6, 'º' => 0xA7, '¿' => 0xA8, '®' => 0xA9,
+        '½' => 0xAB, '¼' => 0xAC, '«' => 0xAE, '»' => 0xAF,
+        'Á' => 0xB5, 'Â' => 0xB6, 'À' => 0xB7, '©' => 0xB8,
+        '¢' => 0xBD, 'ã' => 0xC6, 'Ã' => 0xC7, 'ð' => 0xD0,
+        'Ð' => 0xD1, 'Ê' => 0xD2, 'Ë' => 0xD3, 'È' => 0xD4,
+        'Í' => 0xD6, 'Î' => 0xD7, 'Ï' => 0xD8, 'Ì' => 0xDE,
+        'Ó' => 0xE0, 'ß' => 0xE1, 'Ô' => 0xE2, 'Ò' => 0xE3,
+        'õ' => 0xE4, 'Õ' => 0xE5, 'µ' => 0xE6, 'Ú' => 0xE9,
+        'Û' => 0xEA, 'Ù' => 0xEB, 'ý' => 0xEC, 'Ý' => 0xED,
+        '°' => 0xF8, '±' => 0xF1, '¶' => 0xF4, '§' => 0xF5,
+        '÷' => 0xF6, '¸' => 0xF7, '¨' => 0xF9, '²' => 0xFD,
+        '³' => 0xFC, '¹' => 0xFB, '·' => 0xFA,
+        '×' => 0x9E, 'ƒ' => 0x9F, '¬' => 0xAA, '¡' => 0xAD,
+        '¥' => 0xBE, '¤' => 0xCF, 'ı' => 0xD5, '¦' => 0xDD,
+        'þ' => 0xE7, 'Þ' => 0xE8, '¯' => 0xEE, '´' => 0xEF,
+        '‗' => 0xF2, '¾' => 0xF3, '■' => 0xFE,
+        _ => b'?',
+    }
 }
 
 /// Converte uma imagem para o formato GS v 0 (bitmap 1-bit, MSB primeiro).
@@ -1288,5 +1354,73 @@ mod tests {
         assert_eq!(faixas_raster(&a), 1);
         assert_eq!(faixas_raster(&b), 1);
         assert!(b.len() > a.len());
+    }
+
+    // ── CP850: descrição de produto não pode sair com `?` no cupom ──────────────
+
+    #[test]
+    fn cp850_todo_acento_do_portugues_sai_sem_interrogacao() {
+        let pt = "ÁÀÂÃÉÊÍÓÔÕÚÜÇáàâãéêíóôõúüç";
+        let bytes = encode_cp850(pt);
+        assert_eq!(bytes.len(), pt.chars().count());
+        assert!(!bytes.contains(&b'?'), "{bytes:02X?}");
+        assert_eq!(encode_cp850("PÃO"), [b'P', 0xC7, b'O']);
+        assert_eq!(encode_cp850("AÇÚCAR"), [b'A', 0x80, 0xE9, b'C', b'A', b'R']);
+    }
+
+    #[test]
+    fn cp850_caracteres_da_tabela_que_faltavam() {
+        // Existem no CP850 e antes saíam como `?` (ex.: "12×350ML").
+        assert_eq!(encode_cp850("12×350ML"), b"12\x9E350ML");
+        assert_eq!(
+            encode_cp850("¡¬¥¤´¾"),
+            [0xAD, 0xAA, 0xBE, 0xCF, 0xEF, 0xF3]
+        );
+    }
+
+    #[test]
+    fn cp850_pontuacao_tipografica_vira_ascii() {
+        assert_eq!(
+            encode_cp850("LEITE – 1L ‘INTEGRAL’ “NINHO” — CX…"),
+            b"LEITE - 1L 'INTEGRAL' \"NINHO\" - CX."
+        );
+        assert_eq!(encode_cp850("A\u{00A0}B"), b"A B"); // espaço não separável
+        assert_eq!(encode_cp850("1⁄2 • €"), b"1/2 \xFA E");
+    }
+
+    #[test]
+    fn cp850_acento_decomposto_e_juntado() {
+        // NFD: letra + acento combinante. Antes saía "PA?O".
+        assert_eq!(encode_cp850("PA\u{0303}O"), [b'P', 0xC7, b'O']);
+        assert_eq!(encode_cp850("CAFE\u{0301}"), [b'C', b'A', b'F', 0x90]);
+        assert_eq!(encode_cp850("ac\u{0327}u\u{0301}car"), [b'a', 0x87, 0xA3, b'c', b'a', b'r']);
+        // Acento que não compõe (ou solto) some em vez de virar `?`.
+        assert_eq!(encode_cp850("X\u{0303}Y"), b"XY");
+        assert_eq!(encode_cp850("\u{0301}A"), b"A");
+    }
+
+    #[test]
+    fn cp850_invisiveis_e_marca_registrada_somem() {
+        assert_eq!(encode_cp850("A\u{00AD}B\u{200B}C\u{FEFF}D"), b"ABCD");
+        assert_eq!(encode_cp850("NESCAU™ 2.0"), b"NESCAU 2.0");
+    }
+
+    #[test]
+    fn cp850_sem_parecido_continua_interrogacao() {
+        assert_eq!(encode_cp850("CERVEJA 🍺"), b"CERVEJA ?");
+        assert_eq!(encode_cp850("茶"), b"?");
+    }
+
+    #[test]
+    fn cp850_nunca_sai_mais_largo_que_o_texto() {
+        // O cupom conta colunas por caractere: um caractere nunca pode virar dois bytes.
+        let texto = "PÃO × 2 – “ESPECIAL”… NESCAU™ A\u{0303} 🍺 \u{00A0}½ ¾ €";
+        assert!(encode_cp850(texto).len() <= texto.chars().count());
+    }
+
+    #[test]
+    fn cp850_text_do_builder_usa_o_encoder() {
+        let bytes = EscPosBuilder::new().text("PÃO × 2").build();
+        assert!(bytes.windows(7).any(|w| w == [b'P', 0xC7, b'O', b' ', 0x9E, b' ', b'2']));
     }
 }
