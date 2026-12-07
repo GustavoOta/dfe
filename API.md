@@ -738,7 +738,7 @@ match cliente.transmitir(&assinada).await {
   texto para preservar zeros à esquerda. `gerar_dps()` confere formato e coerência entre CST e
   classificação, e `assinar()` valida o XML contra o XSD do ambiente. Veja os campos e as
   diferenças entre os leiautes no [guia de IBS/CBS da NFS-e](docs/nfse.md#ibscbs-na-dps).
-- **Pendentes:** retenções, substituição e DANFSe.
+- **Pendentes:** retenções.
 - **Ambientes, convênio do município e problemas conhecidos** (adesão separada por ambiente,
   exceção do MEI, 403 da produção restrita): [`docs/nfse.md`](docs/nfse.md).
 
@@ -784,3 +784,73 @@ match cliente.transmitir_cancelamento(&assinado).await {
 Para retomar após reiniciar, use `PedidoCancelamentoAssinado::from_xml(&xml_guardado)`.
 `transmitir_cancelamento` consulta o evento antes de cada envio. Um evento já registrado é
 devolvido diretamente. A ausência confirmada libera o envio dos mesmos bytes.
+
+### Substituição da NFS-e
+
+A substituição é uma **emissão nova** com o grupo `subst` apontando a nota antiga. A DPS
+substituta tem série e número próprios e segue o mesmo caminho da emissão: `assinar`,
+`transmitir` e, se indeterminada, `consultar_dps`. Ao autorizar a substituta, a SEFIN registra
+sozinha o evento 105102 (cancelamento por substituição) na nota antiga: não há evento a enviar.
+Use quando o prazo de cancelamento do município passou ou quando a nota precisa ser corrigida
+([regras](docs/nfse.md#substituição)).
+
+```rust
+use dfe::nfse::{MotivoSubstituicao, Substituicao};
+
+let dps = NfseBuilder::new()
+    // ... os mesmos dados de uma emissão, já corrigidos, com série/número novos ...
+    .substituicao(Substituicao {
+        chave_substituida: nota_antiga.chave_acesso.clone(), // 50 posições
+        motivo: MotivoSubstituicao::Outros,                    // cMotivo 01–05 ou 99
+        descricao: Some("Valor do serviço digitado errado".into()), // 15–255; obrigatória no 99
+    })
+    .gerar_dps()?;
+let assinada = cliente.assinar(&dps).await?;
+match cliente.transmitir(&assinada).await {
+    Ok(ResultadoEmissao::Autorizada(nova)) => {
+        // Grave a nova nota e marque a antiga como substituída por nova.chave_acesso.
+    }
+    Ok(ResultadoEmissao::Rejeitada(r)) => {
+        // A antiga continua válida. Ex.: E0050 (fora do prazo do município), E0046 (já cancelada).
+    }
+    Err(e) => { /* mesmo tratamento da emissão: consultar a DPS antes de reenviar */ }
+}
+```
+
+## DANFSe (PDF) — `DanfseBuilder` (feature `danfse`)
+
+DANFSe v2.0 (NT 008 v1.02) gerado do **XML autorizado** (`<NFSe>`, com a DPS embutida) que a
+SEFIN devolve: uma página A4, logo oficial da NFS-e, QR Code da consulta pública e tarja "NFS-e
+SEM VALIDADE JURÍDICA" quando `tpAmb = 2`. Leiaute, supressão de blocos e truncamento portados
+do [gerador da Receita Federal](https://github.com/ReceitaFederal/calculadora-rtc-gerador-danfse)
+(MIT). Local, sem rede nem `libxml2`; independe da feature `nfse`.
+
+```rust
+use dfe::{DanfseBuilder, SituacaoDanfse};
+
+// Base64 do PDF (padrão), sem prefixo data URI — mesmo contrato do DanfeBuilder.
+let base64 = DanfseBuilder::new()
+    .xml(&nota.xml_nfse)            // conteúdo do XML ou caminho do arquivo
+    .build()
+    .await?;
+
+// Arquivo; devolve o caminho.
+let caminho = DanfseBuilder::new()
+    .xml("./35...-nfse.xml")
+    .situacao(SituacaoDanfse::Cancelada) // marca d'água; Valida (padrão) | Cancelada | Substituida
+    .sem_canhoto()                       // opcional: o espaço vai para as informações complementares
+    .as_file("./danfse.pdf")
+    .build()
+    .await?;
+
+// Bytes, sem async.
+let pdf: Vec<u8> = DanfseBuilder::new().xml(xml).gerar_pdf()?;
+```
+
+- **Situação:** o XML autorizado não carrega eventos posteriores. Quem guardou o cancelamento
+  (101101) ou a substituição (105102) informa por `.situacao(...)`.
+- **Recusa:** XML vazio, acima de 5 MiB, com `DOCTYPE`, raiz diferente de `NFSe` (DPS solta,
+  NF-e) ou `infNFSe` sem `Id` → `DfeError::Validacao`; XML malformado → `DfeError::Xml`.
+- **Leiautes:** produção e produção restrita (`finNFSe` e CST/cClassTrib do IBS/CBS em lugares
+  diferentes) são lidos os dois. Nomes de município saem do código IBGE.
+- **Valores:** "Valor da operação" é o `vServ` da DPS; "Valor líquido" é o `vLiq` da NFS-e.

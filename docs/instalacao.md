@@ -169,6 +169,7 @@ NF-e/NFC-e. A NFS-e Nacional é opt-in.
 | `escpos-base` | Só o builder ESC/POS genérico (`EscPosBuilder`) | via `escpos` |
 | `distribuicao` | Distribuição de DF-e + manifestação do destinatário | ✅ |
 | `nfse` | NFS-e Nacional: DPS v1.01, IBS/CBS, assinatura, XSD e cliente REST da SEFIN ([NFS-e Nacional](nfse.md)) | opt-in |
+| `danfse` | DANFSe v2.0 em PDF a partir do XML autorizado da NFS-e (`DanfseBuilder`); não pede `libxml2` | opt-in |
 | `sefaz-live` | Testes que falam com a SEFAZ (homologação) — só para desenvolvimento da crate | — |
 
 ### Perfis comuns
@@ -176,6 +177,9 @@ NF-e/NFC-e. A NFS-e Nacional é opt-in.
 ```toml
 # Tudo de NF-e/NFC-e (padrão) + NFS-e Nacional com IBS/CBS no GitHub
 dfe = { git = "https://github.com/GustavoOta/dfe", branch = "main", features = ["nfse"] }
+
+# NFS-e Nacional + DANFSe
+dfe = { git = "https://github.com/GustavoOta/dfe", branch = "main", features = ["nfse", "danfse"] }
 
 # Só emissão + DANFE, sem ESC/POS nem distribuição
 dfe = { version = "0.8", default-features = false, features = ["emissao", "danfe"] }

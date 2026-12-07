@@ -181,6 +181,187 @@ async fn ibs_cbs_sem_cindop_quando_nao_aplicavel_no_leiaute_novo() {
     assert!(matches!(erro, DfeError::Validacao(msg) if msg.contains("cIndOp")));
 }
 
+/// Chave sintética do prestador de `montar_dps` (Miracatu, CNPJ 12345678000195), com DV
+/// calculado à parte: cLocEmi 3529906 · ambGer 2 · tpInsc 2 · CNPJ · nNFSe 3 · 2611 · cNum.
+const CHAVE_SUBSTITUIDA: &str = "35299062212345678000195000000000000326111234567899";
+
+fn substituicao(motivo: MotivoSubstituicao, descricao: Option<&str>) -> Substituicao {
+    Substituicao {
+        chave_substituida: CHAVE_SUBSTITUIDA.into(),
+        motivo,
+        descricao: descricao.map(Into::into),
+    }
+}
+
+fn erro_substituicao(ambiente: Ambiente, subst: Substituicao) -> String {
+    match montar_dps(ambiente, "Suporte técnico")
+        .substituicao(subst)
+        .gerar_dps()
+    {
+        Err(DfeError::Validacao(msg)) => msg,
+        outro => panic!("esperava Validacao, veio {outro:?}"),
+    }
+}
+
+#[tokio::test]
+async fn substituicao_sai_apos_cloc_emi_e_valida_no_xsd_dos_dois_ambientes() {
+    for ambiente in [Ambiente::Producao, Ambiente::ProducaoRestrita] {
+        for (motivo, codigo, descricao) in [
+            (MotivoSubstituicao::RejeicaoPeloTomador, "05", None),
+            (
+                MotivoSubstituicao::Outros,
+                "99",
+                Some("  Valor do serviço digitado errado  "),
+            ),
+        ] {
+            let gerada = montar_dps(ambiente, "Suporte técnico")
+                .substituicao(substituicao(motivo, descricao))
+                .gerar_dps()
+                .unwrap();
+            let (c, _) = cliente(ambiente, vec![]);
+            let xml = c
+                .assinar(&gerada)
+                .await
+                .unwrap_or_else(|e| panic!("{ambiente:?} {codigo}: {e}"))
+                .xml()
+                .to_string();
+
+            let esperado = format!(
+                "<cLocEmi>3529906</cLocEmi><subst><chSubstda>{CHAVE_SUBSTITUIDA}</chSubstda>\
+                 <cMotivo>{codigo}</cMotivo>{}</subst><prest>",
+                descricao
+                    .map(|d| format!("<xMotivo>{}</xMotivo>", d.trim()))
+                    .unwrap_or_default()
+            );
+            assert!(xml.contains(&esperado), "{ambiente:?} {codigo}: {xml}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn substituicao_aceita_cnpj_alfanumerico_em_producao_restrita() {
+    let chave = "35299062212ABC345000188000000000000326111234567898";
+    let gerada = montar_dps(Ambiente::ProducaoRestrita, "Suporte técnico")
+        .prestador(Prestador {
+            documento: Documento::Cnpj("12ABC345000188".into()),
+            inscricao_municipal: None,
+            regime: RegimeTributario::SimplesNacional,
+        })
+        .substituicao(Substituicao {
+            chave_substituida: chave.into(),
+            motivo: MotivoSubstituicao::RejeicaoPeloTomador,
+            descricao: None,
+        })
+        .gerar_dps()
+        .unwrap();
+    let (c, _) = cliente(Ambiente::ProducaoRestrita, vec![]);
+    let xml = c.assinar(&gerada).await.unwrap().xml().to_string();
+    assert_eq!(tag(&xml, "chSubstda"), chave);
+}
+
+#[test]
+fn substituicao_recusa_chave_de_outro_emitente_ou_com_dv_errado() {
+    let trocar = |pos: usize, c: char| {
+        let mut chave = CHAVE_SUBSTITUIDA.to_string();
+        chave.replace_range(pos..pos + 1, &c.to_string());
+        chave
+    };
+    let ambiente = Ambiente::Producao;
+    let com = |chave: String| Substituicao {
+        chave_substituida: chave,
+        ..substituicao(MotivoSubstituicao::RejeicaoPeloTomador, None)
+    };
+
+    // Município (posição 1–7), tipo de inscrição (9) e CNPJ (10–23) diferentes do Id da DPS.
+    for chave in [trocar(6, '7'), trocar(8, '1'), trocar(20, '9')] {
+        assert!(erro_substituicao(ambiente, com(chave)).contains("mesmo município e prestador"));
+    }
+    // Último dígito do cNum alterado: só o DV denuncia.
+    assert!(erro_substituicao(ambiente, com(trocar(48, '0'))).contains("dígito verificador"));
+    assert!(erro_substituicao(ambiente, com(trocar(49, '0'))).contains("dígito verificador"));
+    // Tamanho, letra fora da inscrição e caractere não ASCII.
+    for chave in [
+        CHAVE_SUBSTITUIDA[..49].to_string(),
+        format!("{CHAVE_SUBSTITUIDA}1"),
+        trocar(30, 'A'),
+        trocar(7, 'X'),
+        trocar(40, 'é'),
+    ] {
+        assert!(
+            erro_substituicao(ambiente, com(chave.clone())).contains("chSubstda"),
+            "{chave}"
+        );
+    }
+}
+
+#[test]
+fn substituicao_recusa_cnpj_alfanumerico_em_producao() {
+    let erro = montar_dps(Ambiente::Producao, "Suporte técnico")
+        .prestador(Prestador {
+            documento: Documento::Cnpj("12ABC345000188".into()),
+            inscricao_municipal: None,
+            regime: RegimeTributario::SimplesNacional,
+        })
+        .substituicao(Substituicao {
+            chave_substituida: "35299062212ABC345000188000000000000326111234567898".into(),
+            motivo: MotivoSubstituicao::RejeicaoPeloTomador,
+            descricao: None,
+        })
+        .gerar_dps()
+        .unwrap_err();
+    assert!(matches!(erro, DfeError::Validacao(msg) if msg.contains("CNPJ")));
+}
+
+#[test]
+fn substituicao_exige_descricao_no_motivo_outros_e_confere_o_tamanho() {
+    let ambiente = Ambiente::ProducaoRestrita;
+    assert!(
+        erro_substituicao(ambiente, substituicao(MotivoSubstituicao::Outros, None))
+            .contains("E0078")
+    );
+    for curta in ["Erro digitado", "   Erro digit.   "] {
+        assert!(erro_substituicao(
+            ambiente,
+            substituicao(MotivoSubstituicao::Outros, Some(curta))
+        )
+        .contains("15 a 255"));
+    }
+    let longa = "x".repeat(256);
+    assert!(erro_substituicao(
+        ambiente,
+        substituicao(MotivoSubstituicao::RejeicaoPeloTomador, Some(&longa))
+    )
+    .contains("xMotivo"));
+
+    // Os demais motivos dispensam a descrição; com 15 caracteres exatos ela passa.
+    for motivo in [
+        MotivoSubstituicao::DesenquadramentoSimplesNacional,
+        MotivoSubstituicao::EnquadramentoSimplesNacional,
+        MotivoSubstituicao::InclusaoImunidadeIsencao,
+        MotivoSubstituicao::ExclusaoImunidadeIsencao,
+        MotivoSubstituicao::RejeicaoPeloTomador,
+    ] {
+        montar_dps(ambiente, "Suporte técnico")
+            .substituicao(substituicao(motivo, None))
+            .gerar_dps()
+            .unwrap();
+    }
+    montar_dps(ambiente, "Suporte técnico")
+        .substituicao(substituicao(
+            MotivoSubstituicao::Outros,
+            Some("Erro na emissão"),
+        ))
+        .gerar_dps()
+        .unwrap();
+}
+
+#[test]
+fn dps_sem_substituicao_nao_leva_o_grupo() {
+    for ambiente in [Ambiente::Producao, Ambiente::ProducaoRestrita] {
+        assert!(!dps(ambiente, "Suporte técnico").xml().contains("<subst>"));
+    }
+}
+
 fn cliente(
     ambiente: Ambiente,
     respostas: Vec<std::result::Result<cliente::RespostaHttp, Falha>>,

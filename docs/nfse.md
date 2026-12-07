@@ -8,9 +8,10 @@ Para consumir a API de IBS/CBS deste repositório, habilite `nfse` na
 [dependência Git](../README.md#nfs-e-nacional) do `Cargo.toml`.
 
 Escopo atual: prestador **MEI** ou **Simples Nacional**, serviço nacional **sem retenção** de ISSQN.
-O cancelamento direto pelo prestador usa o evento 101101. O builder aceita a classificação
-de IBS/CBS para serviços regulares. Retenções, regime normal, substituição e DANFSe ficam
-para as próximas entregas.
+O cancelamento direto pelo prestador usa o evento 101101; a substituição é uma DPS nova com o
+grupo `subst`. O builder aceita a classificação de IBS/CBS para serviços regulares. O DANFSe v2.0
+sai do XML autorizado pela feature `danfse` ([API](../API.md#danfse-pdf--danfsebuilder-feature-danfse)).
+Retenções e regime normal ficam para as próximas entregas.
 
 ### Regras que o builder confere antes de gerar a DPS
 
@@ -73,6 +74,29 @@ Uma resposta 5xx, timeout ou retorno inválido mantém o cancelamento indetermin
 retomar com o pedido assinado que guardou. O aceite deste fluxo foi verificado em transporte
 simulado e o pedido foi validado nos XSDs oficiais com certificado sintético.
 [Manual da API de Eventos](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/prod-res-manual-municipios-emissor-publico-api-snnfse-v1-2-20261123.pdf).
+
+## Substituição
+
+`NfseBuilder::substituicao(Substituicao { .. })` escreve o grupo `subst` logo depois de
+`cLocEmi`, nos dois leiautes. A DPS substituta é uma emissão completa, com série e número
+próprios, transmitida por `transmitir`. Quando a SEFIN autoriza a substituta, ela própria
+registra na nota antiga o evento 105102 (cancelamento por substituição), com o motivo tirado da
+DPS. O consumidor não assina nem envia evento. Exemplo em
+[`API.md`](../API.md#substituição-da-nfs-e).
+
+O builder confere antes de gerar a DPS:
+
+- chave com 50 posições e **dígito verificador** válido (módulo 11, pesos 2 a 9) (E0042);
+- município (posições 1–7), tipo de inscrição (9) e CPF/CNPJ (10–23) da chave **iguais** aos do
+  Id desta DPS: só se substitui nota do mesmo prestador no mesmo município (E0042);
+- motivo `Outros` (99) **com** descrição (E0078); descrição de 15 a 255 caracteres em qualquer
+  motivo.
+
+Ficam com a SEFIN, porque dependem da nota antiga ou do município: prazo de substituição
+(E0050, exceto motivos 01 e 02), nota já cancelada (E0046), manifestação do tomador (E0070,
+E0072), bloqueios do município (E0066, E0076) e os campos que não podem mudar conforme a opção
+pelo Simples nas duas notas (E0059–E0064: competência, `cTribNac`, local da prestação, tomador,
+valor). Rejeitada a substituta, a nota antiga continua válida.
 
 ## Ambientes
 

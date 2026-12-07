@@ -95,6 +95,47 @@ pub struct TributacaoIbsCbs {
     pub consumo_pessoal: Option<bool>,
 }
 
+/// Código de justificativa da substituição (`subst/cMotivo`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MotivoSubstituicao {
+    /// 01 — Desenquadramento de NFS-e do Simples Nacional.
+    DesenquadramentoSimplesNacional,
+    /// 02 — Enquadramento de NFS-e no Simples Nacional.
+    EnquadramentoSimplesNacional,
+    /// 03 — Inclusão retroativa de imunidade/isenção.
+    InclusaoImunidadeIsencao,
+    /// 04 — Exclusão retroativa de imunidade/isenção.
+    ExclusaoImunidadeIsencao,
+    /// 05 — Rejeição pelo tomador ou pelo intermediário responsável pelo recolhimento.
+    RejeicaoPeloTomador,
+    /// 99 — Outros. Exige [`Substituicao::descricao`] (E0078).
+    Outros,
+}
+
+impl MotivoSubstituicao {
+    fn codigo(self) -> &'static str {
+        match self {
+            Self::DesenquadramentoSimplesNacional => "01",
+            Self::EnquadramentoSimplesNacional => "02",
+            Self::InclusaoImunidadeIsencao => "03",
+            Self::ExclusaoImunidadeIsencao => "04",
+            Self::RejeicaoPeloTomador => "05",
+            Self::Outros => "99",
+        }
+    }
+}
+
+/// NFS-e que a nova DPS substitui (grupo `subst`). A SEFIN registra sozinha o evento
+/// 105102 (cancelamento por substituição) na nota antiga ao autorizar a substituta.
+#[derive(Clone, Debug)]
+pub struct Substituicao {
+    /// Chave de acesso (50 posições) da NFS-e substituída, do mesmo emitente e município.
+    pub chave_substituida: String,
+    pub motivo: MotivoSubstituicao,
+    /// Descrição com 15 a 255 caracteres. Obrigatória com [`MotivoSubstituicao::Outros`].
+    pub descricao: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct DpsGerada {
     pub(super) ambiente: Ambiente,
@@ -128,6 +169,7 @@ pub struct NfseBuilder {
     servico: Option<Servico>,
     tributacao: Option<Tributacao>,
     ibs_cbs: Option<TributacaoIbsCbs>,
+    substituicao: Option<Substituicao>,
     desconto_incondicionado: Decimal,
 }
 
@@ -172,6 +214,16 @@ impl NfseBuilder {
     /// [`Servico::codigo_nbs`]. Preserve os zeros à esquerda nos códigos.
     pub fn ibs_cbs(mut self, tributacao: TributacaoIbsCbs) -> Self {
         self.ibs_cbs = Some(tributacao);
+        self
+    }
+
+    /// Faz desta DPS a substituta de uma NFS-e já autorizada.
+    ///
+    /// A DPS substituta é uma emissão completa, com série e número próprios, transmitida pelo
+    /// mesmo [`NfseClient::transmitir`](super::NfseClient::transmitir). A chave precisa ser do
+    /// mesmo município emissor e do mesmo prestador desta DPS (E0042).
+    pub fn substituicao(mut self, substituicao: Substituicao) -> Self {
+        self.substituicao = Some(substituicao);
         self
     }
 
@@ -262,6 +314,9 @@ impl NfseBuilder {
             Documento::Cpf(cpf) => (1, format!("000{cpf}")),
             Documento::Cnpj(cnpj) => (2, cnpj.clone()),
         };
+        if let Some(subst) = &self.substituicao {
+            subst.validar(&ident.municipio_emissao, tipo, &inscricao)?;
+        }
         let id = format!(
             "DPS{}{tipo}{inscricao}{:05}{:015}",
             ident.municipio_emissao, ident.serie, ident.numero
@@ -290,6 +345,9 @@ impl NfseBuilder {
                             tag(xml, "finNFSe", "0")?;
                         }
                         tag(xml, "cLocEmi", &ident.municipio_emissao)?;
+                        if let Some(subst) = &self.substituicao {
+                            subst.escrever(xml)?;
+                        }
                         escrever_prestador(xml, &prestador)?;
                         if let Some(tomador) = &self.tomador {
                             xml.create_element("toma").write_inner_content(|xml| {
@@ -312,6 +370,77 @@ impl NfseBuilder {
             })?;
         let xml = String::from_utf8(xml.into_inner()).map_err(|e| DfeError::Xml(e.to_string()))?;
         Ok(DpsGerada { ambiente, id, xml })
+    }
+}
+
+impl Substituicao {
+    /// Confere a chave como a regra E0042: dígito verificador e, nas posições do município
+    /// (1–7), do tipo de inscrição (9) e da inscrição (10–23), os mesmos valores do Id da DPS.
+    /// A inscrição já foi validada para o ambiente, então as letras do CNPJ alfanumérico só
+    /// passam em produção restrita.
+    fn validar(&self, municipio: &str, tipo: u8, inscricao: &str) -> Result<()> {
+        let chave = self.chave_substituida.as_str();
+        let numerico = |faixa: std::ops::Range<usize>| {
+            chave
+                .get(faixa)
+                .is_some_and(|s| s.bytes().all(|c| c.is_ascii_digit()))
+        };
+        let dv_confere = || {
+            crate::interno::chave_acesso::ChaveAcesso::gerar_dv(&chave[..49])
+                .is_ok_and(|dv| chave[49..] == dv.to_string())
+        };
+        if chave.len() != 50 || !chave.is_ascii() || !numerico(7..9) || !numerico(23..50) {
+            return Err(invalido("chSubstda"));
+        }
+        if &chave[..7] != municipio
+            || chave[8..9] != tipo.to_string()
+            || &chave[9..23] != inscricao
+        {
+            return Err(DfeError::Validacao(
+                "DPS: a chave da NFS-e substituída (chSubstda) não é do mesmo município e \
+                 prestador desta DPS (E0042)"
+                    .into(),
+            ));
+        }
+        if !dv_confere() {
+            return Err(DfeError::Validacao(
+                "DPS: dígito verificador da chave da NFS-e substituída (chSubstda) inválido (E0042)"
+                    .into(),
+            ));
+        }
+        match &self.descricao {
+            Some(descricao) => {
+                let descricao = descricao.trim();
+                texto("xMotivo", descricao, 255)?;
+                if descricao.chars().count() < 15 {
+                    return Err(DfeError::Validacao(
+                        "DPS: a descrição do motivo da substituição (xMotivo) deve ter de 15 a \
+                         255 caracteres"
+                            .into(),
+                    ));
+                }
+            }
+            None if self.motivo == MotivoSubstituicao::Outros => {
+                return Err(DfeError::Validacao(
+                    "DPS: o motivo 99 (Outros) da substituição exige a descrição (xMotivo) (E0078)"
+                        .into(),
+                ));
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
+    fn escrever(&self, xml: &mut Writer<Vec<u8>>) -> io::Result<()> {
+        xml.create_element("subst").write_inner_content(|xml| {
+            tag(xml, "chSubstda", &self.chave_substituida)?;
+            tag(xml, "cMotivo", self.motivo.codigo())?;
+            if let Some(descricao) = &self.descricao {
+                tag(xml, "xMotivo", descricao.trim())?;
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 }
 

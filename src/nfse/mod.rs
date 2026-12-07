@@ -13,8 +13,8 @@ mod xsd;
 
 pub use assinatura::DpsAssinada;
 pub use builder::{
-    Ambiente, Documento, DpsGerada, IdentificacaoDps, NfseBuilder, Prestador, RegimeTributario,
-    Servico, Tomador, TotalTributos, Tributacao, TributacaoIbsCbs,
+    Ambiente, Documento, DpsGerada, IdentificacaoDps, MotivoSubstituicao, NfseBuilder, Prestador,
+    RegimeTributario, Servico, Substituicao, Tomador, TotalTributos, Tributacao, TributacaoIbsCbs,
 };
 pub use cancelamento::{
     ErroEnvioCancelamento, EventoCancelamento, MotivoCancelamento, PedidoCancelamento,

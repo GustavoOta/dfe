@@ -1,5 +1,5 @@
 use crate::error::Result;
-#[cfg(any(test, feature = "emissao"))]
+#[cfg(any(test, feature = "emissao", feature = "nfse"))]
 use crate::error::DfeError;
 use crate::interno::chave_acesso_props::ExtractComposition;
 #[cfg(any(test, feature = "emissao"))]
@@ -50,7 +50,8 @@ impl ChaveAcesso {
         })
     }
 
-    #[cfg(any(test, feature = "emissao"))]
+    /// Módulo 11 da chave de 44 posições da NF-e e da chave de 50 posições da NFS-e Nacional.
+    #[cfg(any(test, feature = "emissao", feature = "nfse"))]
     pub fn gerar_dv(chave_sem_dv: &str) -> Result<u8> {
         let pesos = [2, 3, 4, 5, 6, 7, 8, 9];
         let mut soma = 0;

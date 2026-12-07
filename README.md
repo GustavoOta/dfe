@@ -42,7 +42,7 @@ XML signing, schema validation, DANFE and ESC/POS printing against SEFAZ.*
 |---|---|
 | **NF-e (55)** | Emissão (direta ou em duas etapas, com a chave antes do envio), cancelamento, carta de correção, inutilização, consulta de situação, status do serviço |
 | **NFC-e (65)** | Emissão (inclusive contingência off-line), cancelamento, cancelamento por substituição, QR Code |
-| **NFS-e Nacional** | DPS v1.01 de MEI e Simples Nacional, classificação de IBS/CBS, assinatura, envio e consulta na SEFIN Nacional (*feature* `nfse`) |
+| **NFS-e Nacional** | DPS v1.01 de MEI e Simples Nacional, classificação de IBS/CBS, assinatura, envio, consulta, cancelamento e substituição na SEFIN Nacional (*feature* `nfse`); DANFSe v2.0 em PDF (*feature* `danfse`) |
 | **Ambiente Nacional** | Distribuição de DF-e por NSU ou chave, manifestação do destinatário |
 | **Tributos** | Todos os grupos de ICMS (Simples e regime normal, ST, DIFAL, partilha, monofásico), IPI, PIS/COFINS de qualquer CST, IBS/CBS |
 | **Impressão** | DANFE em PDF (A4 paginado com logotipo opcional, ou 80 mm), cupom da NFC-e e DANFE simplificado em ESC/POS |
@@ -180,6 +180,7 @@ Como cada parte funciona e por quê: [Certificado digital e plataformas](docs/ce
 | `escpos` | ESC/POS genérico e cupons fiscais | ✅ |
 | `distribuicao` | Distribuição de DF-e e manifestação | ✅ |
 | `nfse` | NFS-e Nacional | opt-in |
+| `danfse` | DANFSe v2.0 em PDF | opt-in |
 | `validacao-xsd` | Só a validação XSD (`is_xml_valid`) | via `emissao` / `nfse` |
 | `escpos-base` | Só o `EscPosBuilder` genérico | via `escpos` |
 

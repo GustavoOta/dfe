@@ -51,6 +51,8 @@ emissao = ["validacao-xsd"]
 validacao-xsd = ["dep:libxml"]
 # DANFE em PDF (NF-e A4/80mm, NFC-e 80mm).
 danfe = ["dep:printpdf", "dep:image", "dep:barcoders", "dep:qrcodegen"]
+# DANFSe v2.0 (NT 008) em PDF a partir do XML autorizado da NFS-e. Não exige a feature `nfse`.
+danfse = ["dep:printpdf", "dep:image", "dep:qrcodegen"]
 # Impressão via ESC/POS (builder genérico e cupons fiscais).
 escpos = ["escpos-base"]
 # Builder ESC/POS genérico, sem os builders de DANFE de NF-e/NFC-e.

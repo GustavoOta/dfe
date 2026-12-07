@@ -29,6 +29,7 @@
 //! | [`xml_extractor`] | Extração de campos de XML autorizado |
 //! | [`tipos`] | Structs e enums de domínio (`Icms`, `Det`, `Ide`, …) |
 //! | `nfse` | NFS-e Nacional (feature `nfse`): DPS, assinatura, envio e consulta na SEFIN |
+//! | `danfse` | DANFSe v2.0 em PDF (feature `danfse`) via `DanfseBuilder` |
 //!
 //! ## Plataformas
 //!
@@ -101,6 +102,8 @@ pub mod carta_correcao;
 pub mod consulta_situacao;
 #[cfg(feature = "danfe")]
 pub mod danfe;
+#[cfg(feature = "danfse")]
+pub mod danfse;
 #[cfg(feature = "distribuicao")]
 pub mod distribuicao;
 #[cfg(feature = "emissao")]
@@ -133,6 +136,8 @@ pub use cancelar::CancelarBuilder;
 pub use consulta_situacao::ConsultaSituacaoBuilder;
 #[cfg(feature = "danfe")]
 pub use danfe::DanfeBuilder;
+#[cfg(feature = "danfse")]
+pub use danfse::{DanfseBuilder, SituacaoDanfse};
 #[cfg(feature = "escpos-base")]
 pub use escpos::EscPosBuilder;
 #[cfg(feature = "escpos")]

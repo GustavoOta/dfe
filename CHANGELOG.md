@@ -12,6 +12,15 @@ Fases do refactor de arquitetura em `planning/ARQUITETURA_REFACTOR.md`.
   com uma DPS de R$ 1,00 de prestador do Simples Nacional.
 
 ### Added
+- **DANFSe v2.0 (feature `danfse`):** `DanfseBuilder` gera o PDF do XML autorizado da NFS-e
+  Nacional (NT 008 v1.02) em Base64, arquivo ou bytes, com logo oficial, QR Code da consulta
+  pública, tarja de homologação, supressão dos blocos sem dados e marca d'água de cancelada ou
+  substituída (`SituacaoDanfse`). Leiaute e tabela de municípios portados do gerador de DANFSe da
+  Receita Federal (MIT, aviso em `src/danfse/LICENCA-RECEITA.txt`). Não depende de `libxml2`.
+- **Substituição da NFS-e Nacional:** `NfseBuilder::substituicao` com `Substituicao` e
+  `MotivoSubstituicao` escreve o grupo `subst` nos dois leiautes. O builder confere a chave da
+  nota substituída (dígito verificador, município e prestador do Id da DPS, regra E0042) e a
+  descrição exigida no motivo 99 (E0078). A SEFIN registra o evento 105102 na nota antiga.
 - **IBS/CBS na DPS da NFS-e:** `NfseBuilder::ibs_cbs` aceita a classificação fiscal do serviço
   e gera o grupo no leiaute de cada ambiente, com validação do NBS, do CST e do `cClassTrib`.
 - **Cancelamento direto da NFS-e Nacional (101101):** pedido assinado recuperável, validação XSD,
