@@ -15,7 +15,7 @@ use crate::error::{DfeError, Result};
 use crate::interno::assinatura::{signature_xml, signed_info_xml};
 use crate::interno::cert::{DigestValue, RawPubKey, Sign};
 
-const NS_NFSE: &str = "http://www.sped.fazenda.gov.br/nfse";
+pub(super) const NS_NFSE: &str = "http://www.sped.fazenda.gov.br/nfse";
 const ABRE_INF: &str = "<infDPS Id=\"";
 const FECHA_INF: &str = "</infDPS>";
 
@@ -88,11 +88,13 @@ pub(super) async fn assinar(
         return Err(invalida("a DPS já está assinada"));
     }
 
-    let digest = DigestValue::sha1(&canonico(partes.inf, partes.id))?;
-    let signed_info = signed_info_xml(&format!("#{}", partes.id), &digest);
-    let valor = Sign::xml_string(&signed_info, cert_path, cert_pass).await?;
-    let certificado = RawPubKey::get_from_file(cert_path, cert_pass).await?;
-    let assinatura = signature_xml(&signed_info, &valor, &certificado);
+    let assinatura = assinar_referencia(
+        &canonico(partes.inf, partes.id),
+        partes.id,
+        cert_path,
+        cert_pass,
+    )
+    .await?;
 
     let xml = format!(
         "{}{}{}",
@@ -106,6 +108,19 @@ pub(super) async fn assinar(
         id: dps.id.clone(),
         xml,
     })
+}
+
+pub(super) async fn assinar_referencia(
+    xml_canonico: &str,
+    id: &str,
+    cert_path: &str,
+    cert_pass: &str,
+) -> Result<String> {
+    let digest = DigestValue::sha1(xml_canonico)?;
+    let signed_info = signed_info_xml(&format!("#{id}"), &digest);
+    let valor = Sign::xml_string(&signed_info, cert_path, cert_pass).await?;
+    let certificado = RawPubKey::get_from_file(cert_path, cert_pass).await?;
+    Ok(signature_xml(&signed_info, &valor, &certificado))
 }
 
 /// `<infDPS>` na forma canônica do C14N como subconjunto do documento.

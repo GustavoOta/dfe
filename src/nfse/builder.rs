@@ -14,7 +14,7 @@ pub enum Ambiente {
 }
 
 impl Ambiente {
-    fn codigo(self) -> u8 {
+    pub(super) fn codigo(self) -> u8 {
         match self {
             Self::Producao => 1,
             Self::ProducaoRestrita => 2,
@@ -377,7 +377,7 @@ impl TributacaoIbsCbs {
 }
 
 impl Documento {
-    fn validar(&self, ambiente: Ambiente) -> Result<()> {
+    pub(super) fn validar(&self, ambiente: Ambiente) -> Result<()> {
         match self {
             Self::Cpf(cpf)
                 if cpf.len() == 11
@@ -494,7 +494,7 @@ fn escrever_valores(
 /// Escreve o texto já na forma canônica (C14N): só `&`, `<` e `>` viram entidade, e a quebra
 /// de linha sai como LF. O digest da assinatura é calculado sobre este texto; o `&quot;` do
 /// escape padrão do `quick-xml` divergiria do C14N que a SEFIN aplica (rejeição E0714).
-fn tag(xml: &mut Writer<Vec<u8>>, nome: &str, valor: &str) -> io::Result<()> {
+pub(super) fn tag(xml: &mut Writer<Vec<u8>>, nome: &str, valor: &str) -> io::Result<()> {
     let valor = valor.replace("\r\n", "\n").replace('\r', "\n");
     xml.create_element(nome)
         .write_text_content(BytesText::from_escaped(partial_escape(valor.as_str())))?;

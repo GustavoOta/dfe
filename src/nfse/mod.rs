@@ -7,6 +7,7 @@
 
 mod assinatura;
 mod builder;
+mod cancelamento;
 mod cliente;
 mod xsd;
 
@@ -14,6 +15,10 @@ pub use assinatura::DpsAssinada;
 pub use builder::{
     Ambiente, Documento, DpsGerada, IdentificacaoDps, NfseBuilder, Prestador, RegimeTributario,
     Servico, Tomador, TotalTributos, Tributacao, TributacaoIbsCbs,
+};
+pub use cancelamento::{
+    ErroEnvioCancelamento, EventoCancelamento, MotivoCancelamento, PedidoCancelamento,
+    PedidoCancelamentoAssinado, ResultadoCancelamento,
 };
 pub use cliente::{
     ConsultaDps, ErroEnvio, Mensagem, NfseAutorizada, NfseClient, NfseClientBuilder,

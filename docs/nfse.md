@@ -8,8 +8,9 @@ Para consumir a API de IBS/CBS deste repositório, habilite `nfse` na
 [dependência Git](../README.md#nfs-e-nacional) do `Cargo.toml`.
 
 Escopo atual: prestador **MEI** ou **Simples Nacional**, serviço nacional **sem retenção** de ISSQN.
-O builder aceita a classificação de IBS/CBS para serviços regulares. Retenções, regime
-normal, eventos de NFS-e e DANFSe ficam para as próximas entregas.
+O cancelamento direto pelo prestador usa o evento 101101. O builder aceita a classificação
+de IBS/CBS para serviços regulares. Retenções, regime normal, substituição e DANFSe ficam
+para as próximas entregas.
 
 ### Regras que o builder confere antes de gerar a DPS
 
@@ -59,6 +60,19 @@ campos de IBS/CBS. Para repetir o cenário em homologação, use o teste `nfse_l
 variáveis documentadas em [`env.example`](../env.example).
 
 ---
+
+## Cancelamento direto
+
+O `NfseClient` assina o `pedRegEvento` v1.01, valida o XSD do ambiente e envia
+`pedidoRegistroEventoXmlGZipB64` em `POST /nfse/{chave}/eventos`. Antes de cada envio consulta
+`GET /nfse/{chave}/eventos/101101/1`. Quando a SEFIN devolve o evento, a crate confere o XSD
+e o vínculo com a nota, o ambiente e a sequência. Persista esse XML no registro da nota.
+
+Uma resposta 5xx, timeout ou retorno inválido mantém o cancelamento indeterminado. A mensagem
+`E0840` também exige conciliação, pois pode indicar outro evento vinculado. O consumidor pode
+retomar com o pedido assinado que guardou. O aceite deste fluxo foi verificado em transporte
+simulado e o pedido foi validado nos XSDs oficiais com certificado sintético.
+[Manual da API de Eventos](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/prod-res-manual-municipios-emissor-publico-api-snnfse-v1-2-20261123.pdf).
 
 ## Ambientes
 

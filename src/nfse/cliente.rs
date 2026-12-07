@@ -10,6 +10,11 @@
 //! `interno::connection::WebService` (cadeia ICP-Brasil fora do Windows, timeout de 30 s).
 
 use super::assinatura::{self, DpsAssinada};
+use super::cancelamento;
+use super::{
+    ErroEnvioCancelamento, EventoCancelamento, PedidoCancelamento, PedidoCancelamentoAssinado,
+    ResultadoCancelamento,
+};
 use super::{Ambiente, DpsGerada};
 use crate::error::{DfeError, Result};
 use crate::interno::cert::Cert;
@@ -214,6 +219,129 @@ impl NfseClient {
         assinatura::assinar(dps, &self.cert_path, &self.cert_pass).await
     }
 
+    /// Assina e valida no XSD o pedido de cancelamento direto (101101).
+    pub async fn assinar_cancelamento(
+        &self,
+        pedido: &PedidoCancelamento,
+    ) -> Result<PedidoCancelamentoAssinado> {
+        self.conferir_ambiente(pedido.ambiente)?;
+        cancelamento::assinar(pedido, &self.cert_path, &self.cert_pass).await
+    }
+
+    /// Consulta o evento 101101, sequência 1, da NFS-e. A resposta 404 da API para o ambiente
+    /// escolhido indica ausência deste evento específico.
+    pub async fn consultar_cancelamento(&self, chave: &str) -> Result<Option<EventoCancelamento>> {
+        cancelamento::validar_chave(chave)?;
+        let url = format!(
+            "{}/nfse/{chave}/eventos/{}/1",
+            base(self.ambiente),
+            cancelamento::CODIGO
+        );
+        let resposta = self
+            .requisitar(Requisicao::get(url))
+            .await
+            .map_err(Falha::em_erro)?;
+        let json: RespostaEventoJson = ler_json(&resposta)?;
+        if json.tipo_ambiente != Some(self.ambiente.codigo()) {
+            return Err(inesperada(&resposta));
+        }
+        match resposta.status {
+            200 => evento_cancelamento(self.ambiente, chave, &json, &resposta).map(Some),
+            404 if json.evento_xml_gzip_b64.is_none()
+                && json
+                    .versao_aplicativo
+                    .as_deref()
+                    .is_some_and(|v| !v.trim().is_empty())
+                && json
+                    .comum
+                    .data_hora_processamento
+                    .as_deref()
+                    .is_some_and(|v| !v.trim().is_empty()) =>
+            {
+                Ok(None)
+            }
+            _ => Err(inesperada(&resposta)),
+        }
+    }
+
+    /// Envia o XML assinado do evento 101101. A consulta prévia protege a retentativa com o
+    /// mesmo XML e recupera o evento quando ele já existe. HTTP 5xx, timeout e resposta
+    /// ilegível são inconclusivos. Persista o pedido e consulte novamente nesses casos.
+    pub async fn transmitir_cancelamento(
+        &self,
+        pedido: &PedidoCancelamentoAssinado,
+    ) -> std::result::Result<ResultadoCancelamento, ErroEnvioCancelamento> {
+        self.conferir_ambiente(pedido.ambiente())
+            .map_err(ErroEnvioCancelamento::Local)?;
+        let chave = pedido.chave_acesso();
+        let indeterminado = |status, motivo| ErroEnvioCancelamento::Indeterminado {
+            id_pedido: pedido.id().to_string(),
+            chave_acesso: chave.to_string(),
+            status,
+            motivo,
+        };
+        if let Some(evento) = self
+            .consultar_cancelamento(chave)
+            .await
+            .map_err(|e| indeterminado(None, format!("falha na consulta prévia: {e}")))?
+        {
+            return Ok(ResultadoCancelamento::Registrado(evento));
+        }
+
+        let xml = compactar(pedido.xml()).map_err(ErroEnvioCancelamento::Local)?;
+        let corpo = serde_json::json!({ "pedidoRegistroEventoXmlGZipB64": xml }).to_string();
+        let url = format!("{}/nfse/{chave}/eventos", base(self.ambiente));
+        let resposta = self
+            .requisitar(Requisicao::post(url, corpo))
+            .await
+            .map_err(|e| match e {
+                Falha::NaoEnviada(e) => ErroEnvioCancelamento::Local(e),
+                Falha::Indeterminada(motivo) => indeterminado(None, motivo),
+            })?;
+        let status = Some(resposta.status);
+        if resposta.status >= 500 {
+            return Err(indeterminado(status, inesperada(&resposta).to_string()));
+        }
+        let json: RespostaEventoJson =
+            ler_json(&resposta).map_err(|e| indeterminado(status, e.to_string()))?;
+        if json.tipo_ambiente != Some(self.ambiente.codigo()) {
+            return Err(indeterminado(
+                status,
+                "ambiente divergente na resposta da SEFIN".into(),
+            ));
+        }
+        if (200..=299).contains(&resposta.status) {
+            return evento_cancelamento(self.ambiente, chave, &json, &resposta)
+                .map(ResultadoCancelamento::Registrado)
+                .map_err(|e| indeterminado(status, e.to_string()));
+        }
+
+        let mut erros = mensagens(json.comum.erros);
+        erros.extend(json.comum.erro.map(Mensagem::from));
+        erros.retain(|e| !e.to_string().is_empty());
+        if (400..=499).contains(&resposta.status) && !erros.is_empty() {
+            // E0840 também pode indicar um pedido em análise. Exigir o próprio 101101.
+            if erros
+                .iter()
+                .any(|e| matches!(e.codigo.as_deref(), Some("E0840" | "E0802")))
+            {
+                return match self.consultar_cancelamento(chave).await {
+                    Ok(Some(evento)) => Ok(ResultadoCancelamento::Registrado(evento)),
+                    Ok(None) => Err(indeterminado(
+                        status,
+                        "SEFIN indicou evento vinculado sem confirmar o 101101".into(),
+                    )),
+                    Err(e) => Err(indeterminado(
+                        status,
+                        format!("falha ao consultar o evento vinculado: {e}"),
+                    )),
+                };
+            }
+            return Ok(ResultadoCancelamento::Rejeitado { erros });
+        }
+        Err(indeterminado(status, inesperada(&resposta).to_string()))
+    }
+
     /// `POST /nfse`: envia a DPS (GZip + Base64) e devolve a NFS-e ou a rejeição.
     pub async fn transmitir(
         &self,
@@ -307,7 +435,7 @@ impl NfseClient {
     fn conferir_ambiente(&self, ambiente: Ambiente) -> Result<()> {
         if ambiente != self.ambiente {
             return Err(DfeError::Validacao(format!(
-                "NFS-e: DPS de {ambiente:?} num cliente de {:?}",
+                "NFS-e: documento de {ambiente:?} num cliente de {:?}",
                 self.ambiente
             )));
         }
@@ -431,6 +559,33 @@ struct RespostaJson {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RespostaEventoJson {
+    #[serde(alias = "TipoAmbiente")]
+    tipo_ambiente: Option<u8>,
+    #[serde(alias = "VersaoAplicativo")]
+    versao_aplicativo: Option<String>,
+    #[serde(rename = "eventoXmlGZipB64", alias = "EventoXmlGZipB64")]
+    evento_xml_gzip_b64: Option<String>,
+    #[serde(flatten)]
+    comum: RespostaJson,
+}
+
+fn evento_cancelamento(
+    ambiente: Ambiente,
+    chave: &str,
+    json: &RespostaEventoJson,
+    resposta: &RespostaHttp,
+) -> Result<EventoCancelamento> {
+    let xml = json
+        .evento_xml_gzip_b64
+        .as_deref()
+        .ok_or_else(|| inesperada(resposta))
+        .and_then(descompactar)?;
+    cancelamento::ler_evento(ambiente, chave, xml)
+}
+
+#[derive(Deserialize)]
 struct MensagemJson {
     #[serde(alias = "Codigo")]
     codigo: Option<serde_json::Value>,
@@ -509,7 +664,7 @@ fn classificar_emissao(
     )))
 }
 
-fn ler_json(resposta: &RespostaHttp) -> Result<RespostaJson> {
+fn ler_json<T: serde::de::DeserializeOwned>(resposta: &RespostaHttp) -> Result<T> {
     serde_json::from_str(&resposta.corpo).map_err(|_| inesperada(resposta))
 }
 

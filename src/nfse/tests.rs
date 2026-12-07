@@ -733,3 +733,321 @@ fn gzip_ida_e_volta_e_limite_da_descompressao() {
     ));
     assert!(matches!(descompactar("AAAA"), Err(DfeError::Xml(_))));
 }
+
+// Cancelamento direto (101101). Chaves, certificado e respostas são sintéticos.
+
+const SEM_EVENTO: &str = r#"{
+  "tipoAmbiente": 2,
+  "versaoAplicativo": "SefinNacional_1.6.0",
+  "dataHoraProcessamento": "2026-12-07T11:00:00-03:00"
+}"#;
+
+fn pedido_cancelamento() -> PedidoCancelamento {
+    PedidoCancelamento {
+        ambiente: Ambiente::ProducaoRestrita,
+        chave_acesso: chave(),
+        autor: Documento::Cnpj("12345678000195".into()),
+        data_hora: DateTime::parse_from_rfc3339("2026-12-07T11:00:00-03:00").unwrap(),
+        versao_aplicativo: "dfe-teste".into(),
+        motivo: MotivoCancelamento::ServicoNaoPrestado,
+        justificativa: "Serviço \"de teste\" & simulação de cancelamento.".into(),
+    }
+}
+
+async fn evento_simulado(pedido: &PedidoCancelamentoAssinado) -> (String, String) {
+    use super::assinatura::{assinar_referencia, NS_NFSE};
+    let chave = pedido.chave_acesso();
+    let id = format!("EVT{chave}101101001");
+    let pedido =
+        pedido
+            .xml()
+            .split_once("?>")
+            .unwrap()
+            .1
+            .replacen(&format!(" xmlns=\"{NS_NFSE}\""), "", 1);
+    let inf = format!(
+        "<infEvento Id=\"{id}\"><verAplic>SefinNacional_1.6.0</verAplic>\
+         <ambGer>2</ambGer><nSeqEvento>1</nSeqEvento><dhProc>2026-12-07T11:00:01-03:00</dhProc>\
+         <nDFSe>1</nDFSe>{pedido}</infEvento>"
+    );
+    let canonico = inf.replacen(
+        "<infEvento ",
+        &format!("<infEvento xmlns=\"{NS_NFSE}\" "),
+        1,
+    );
+    let assinatura = assinar_referencia(&canonico, &id, &pfx(), SENHA)
+        .await
+        .unwrap();
+    let xml = format!("<evento xmlns=\"{NS_NFSE}\" versao=\"1.01\">{inf}{assinatura}</evento>");
+    let json = serde_json::json!({
+        "tipoAmbiente": 2,
+        "versaoAplicativo": "SefinNacional_1.6.0",
+        "dataHoraProcessamento": "2026-12-07T11:00:01-03:00",
+        "eventoXmlGZipB64": compactar(&xml).unwrap(),
+    })
+    .to_string();
+    (xml, json)
+}
+
+#[tokio::test]
+async fn cancelamento_assina_valida_e_reabre_o_mesmo_xml() {
+    for (ambiente, autor, autor_xml) in [
+        (
+            Ambiente::ProducaoRestrita,
+            Documento::Cnpj("12345678000195".into()),
+            "<CNPJAutor>12345678000195</CNPJAutor>",
+        ),
+        (
+            Ambiente::Producao,
+            Documento::Cpf("52998224725".into()),
+            "<CPFAutor>52998224725</CPFAutor>",
+        ),
+    ] {
+        let (c, falso) = cliente(ambiente, vec![]);
+        let pedido = PedidoCancelamento {
+            ambiente,
+            autor,
+            ..pedido_cancelamento()
+        };
+        let assinado = c.assinar_cancelamento(&pedido).await.unwrap();
+        let xml = assinado.xml();
+        assert_eq!(assinado.id(), format!("PRE{}101101", chave()));
+        assert!(xml.contains(&format!("<tpAmb>{}</tpAmb>", ambiente.codigo())));
+        assert!(xml.contains(autor_xml));
+        assert!(xml.contains("<e101101><xDesc>Cancelamento de NFS-e</xDesc><cMotivo>2</cMotivo>"));
+        assert!(xml.contains("Serviço \"de teste\" &amp; simulação"));
+        assert!(xml.contains("</infPedReg><Signature"));
+        let reaberto = PedidoCancelamentoAssinado::from_xml(xml).unwrap();
+        assert_eq!(reaberto.ambiente(), ambiente);
+        assert_eq!(reaberto.chave_acesso(), chave());
+        assert_eq!(reaberto.xml(), xml);
+        let alterado = xml.replace("<cMotivo>2</cMotivo>", "<cMotivo>9</cMotivo>");
+        assert!(matches!(
+            PedidoCancelamentoAssinado::from_xml(&alterado),
+            Err(DfeError::Assinatura(_))
+        ));
+        assert!(falso.pedidos.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn cancelamento_recusa_justificativa_chave_e_ambiente_invalidos_sem_rede() {
+    let (c, falso) = cliente(Ambiente::ProducaoRestrita, vec![]);
+    let pedido = PedidoCancelamento {
+        justificativa: "Curta".into(),
+        ..pedido_cancelamento()
+    };
+    assert!(matches!(
+        c.assinar_cancelamento(&pedido).await,
+        Err(DfeError::Validacao(_))
+    ));
+    assert!(matches!(
+        c.consultar_cancelamento("../eventos").await,
+        Err(DfeError::Validacao(_))
+    ));
+
+    let pedido = PedidoCancelamento {
+        ambiente: Ambiente::Producao,
+        ..pedido_cancelamento()
+    };
+    assert!(matches!(
+        c.assinar_cancelamento(&pedido).await,
+        Err(DfeError::Validacao(_))
+    ));
+    let (prod, _) = cliente(Ambiente::Producao, vec![]);
+    let assinado = prod.assinar_cancelamento(&pedido).await.unwrap();
+    assert!(matches!(
+        c.transmitir_cancelamento(&assinado).await,
+        Err(ErroEnvioCancelamento::Local(DfeError::Validacao(_)))
+    ));
+    assert!(falso.pedidos.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cancelamento_registra_e_recupera_evento_existente_sem_outro_post() {
+    let (assinante, _) = cliente(Ambiente::ProducaoRestrita, vec![]);
+    let pedido = assinante
+        .assinar_cancelamento(&pedido_cancelamento())
+        .await
+        .unwrap();
+    let (xml, resposta) = evento_simulado(&pedido).await;
+    let (c, falso) = cliente(
+        Ambiente::ProducaoRestrita,
+        vec![
+            http(404, SEM_EVENTO),
+            http(201, &resposta),
+            http(200, &resposta),
+        ],
+    );
+
+    for _ in 0..2 {
+        let ResultadoCancelamento::Registrado(evento) =
+            c.transmitir_cancelamento(&pedido).await.unwrap()
+        else {
+            panic!("esperava cancelamento registrado");
+        };
+        assert_eq!(evento.id, format!("EVT{}101101001", chave()));
+        assert_eq!(evento.chave_acesso, chave());
+        assert_eq!(evento.xml, xml);
+    }
+    let pedidos = falso.pedidos.lock().unwrap();
+    let url = format!(
+        "https://sefin.producaorestrita.nfse.gov.br/SefinNacional/nfse/{}/eventos",
+        chave()
+    );
+    assert_eq!(pedidos.len(), 3);
+    assert_eq!(pedidos[0].url, format!("{url}/101101/1"));
+    assert!(!pedidos[0].post);
+    assert_eq!(pedidos[1].url, url);
+    assert!(pedidos[1].post);
+    let body: serde_json::Value =
+        serde_json::from_str(pedidos[1].corpo.as_deref().unwrap()).unwrap();
+    assert_eq!(body.as_object().unwrap().len(), 1);
+    assert_eq!(
+        descompactar(body["pedidoRegistroEventoXmlGZipB64"].as_str().unwrap()).unwrap(),
+        pedido.xml()
+    );
+    assert_eq!(pedidos[2].url, pedidos[0].url);
+    assert!(!pedidos[2].post);
+}
+
+#[tokio::test]
+async fn cancelamento_500_reconsulta_e_reenvia_os_mesmos_bytes_so_se_ausente() {
+    let (assinante, _) = cliente(Ambiente::ProducaoRestrita, vec![]);
+    let assinado = assinante
+        .assinar_cancelamento(&pedido_cancelamento())
+        .await
+        .unwrap();
+    let (_, resposta) = evento_simulado(&assinado).await;
+    let (c, falso) = cliente(
+        Ambiente::ProducaoRestrita,
+        vec![
+            http(404, SEM_EVENTO),
+            http(
+                500,
+                r#"{"tipoAmbiente":2,"versaoAplicativo":"SefinNacional_1.6.0","erro":[]}"#,
+            ),
+            http(404, SEM_EVENTO),
+            http(201, &resposta),
+        ],
+    );
+
+    assert!(matches!(c.transmitir_cancelamento(&assinado).await,
+        Err(ErroEnvioCancelamento::Indeterminado { id_pedido, chave_acesso, status: Some(500), .. })
+        if id_pedido == assinado.id() && chave_acesso == assinado.chave_acesso()));
+    let restaurado = PedidoCancelamentoAssinado::from_xml(assinado.xml()).unwrap();
+    assert!(matches!(
+        c.transmitir_cancelamento(&restaurado).await,
+        Ok(ResultadoCancelamento::Registrado(_))
+    ));
+    let pedidos = falso.pedidos.lock().unwrap();
+    assert_eq!(
+        pedidos.iter().map(|r| r.post).collect::<Vec<_>>(),
+        [false, true, false, true]
+    );
+    assert_eq!(pedidos[1].corpo, pedidos[3].corpo);
+}
+
+#[tokio::test]
+async fn cancelamento_preserva_rejeicao_e_concilia_evento_vinculado() {
+    let (assinante, _) = cliente(Ambiente::ProducaoRestrita, vec![]);
+    let pedido = assinante
+        .assinar_cancelamento(&pedido_cancelamento())
+        .await
+        .unwrap();
+    let (_, resposta) = evento_simulado(&pedido).await;
+    let vinculado =
+        r#"{"tipoAmbiente":2,"erro":{"codigo":"E0840","descricao":"Evento já vinculado"}}"#;
+    let (c, falso) = cliente(
+        Ambiente::ProducaoRestrita,
+        vec![
+            http(404, SEM_EVENTO),
+            http(
+                400,
+                r#"{"TipoAmbiente":2,"Erro":{"Codigo":"E0812","Descricao":"Autor inválido"}}"#,
+            ),
+            http(404, SEM_EVENTO),
+            http(400, vinculado),
+            http(404, SEM_EVENTO),
+            http(404, SEM_EVENTO),
+            http(400, vinculado),
+            http(200, &resposta),
+        ],
+    );
+
+    assert!(matches!(c.transmitir_cancelamento(&pedido).await,
+        Ok(ResultadoCancelamento::Rejeitado { erros }) if erros[0].codigo.as_deref() == Some("E0812")));
+    assert!(matches!(
+        c.transmitir_cancelamento(&pedido).await,
+        Err(ErroEnvioCancelamento::Indeterminado {
+            status: Some(400),
+            ..
+        })
+    ));
+    assert!(matches!(
+        c.transmitir_cancelamento(&pedido).await,
+        Ok(ResultadoCancelamento::Registrado(_))
+    ));
+    assert_eq!(
+        falso
+            .pedidos
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.post)
+            .count(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn cancelamento_so_envia_apos_404_da_api_e_so_aceita_o_evento_correto() {
+    let (assinante, _) = cliente(Ambiente::ProducaoRestrita, vec![]);
+    let pedido = assinante
+        .assinar_cancelamento(&pedido_cancelamento())
+        .await
+        .unwrap();
+    let outra_chave = format!("{}2", &chave()[..49]);
+    let outro = assinante
+        .assinar_cancelamento(&PedidoCancelamento {
+            chave_acesso: outra_chave,
+            ..pedido_cancelamento()
+        })
+        .await
+        .unwrap();
+    let (_, outro_evento) = evento_simulado(&outro).await;
+    let (c, falso) = cliente(
+        Ambiente::ProducaoRestrita,
+        vec![
+            http(404, "<html>Rota ausente</html>"),
+            http(404, SEM_EVENTO),
+            http(201, &outro_evento),
+            http(404, SEM_EVENTO),
+            http(201, r#"{"tipoAmbiente":2}"#),
+        ],
+    );
+
+    assert!(matches!(
+        c.transmitir_cancelamento(&pedido).await,
+        Err(ErroEnvioCancelamento::Indeterminado { status: None, .. })
+    ));
+    for _ in 0..2 {
+        assert!(matches!(
+            c.transmitir_cancelamento(&pedido).await,
+            Err(ErroEnvioCancelamento::Indeterminado {
+                status: Some(201),
+                ..
+            })
+        ));
+    }
+    assert_eq!(
+        falso
+            .pedidos
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.post)
+            .collect::<Vec<_>>(),
+        [false, false, true, false, true]
+    );
+}

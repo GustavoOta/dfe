@@ -738,6 +738,49 @@ match cliente.transmitir(&assinada).await {
   texto para preservar zeros à esquerda. `gerar_dps()` confere formato e coerência entre CST e
   classificação, e `assinar()` valida o XML contra o XSD do ambiente. Veja os campos e as
   diferenças entre os leiautes no [guia de IBS/CBS da NFS-e](docs/nfse.md#ibscbs-na-dps).
-- **Pendentes:** retenções, eventos de NFS-e e DANFSe.
+- **Pendentes:** retenções, substituição e DANFSe.
 - **Ambientes, convênio do município e problemas conhecidos** (adesão separada por ambiente,
   exceção do MEI, 403 da produção restrita): [`docs/nfse.md`](docs/nfse.md).
+
+### Cancelamento direto da NFS-e
+
+Crie um [pedido 101101](docs/nfse.md#cancelamento-direto) com o ambiente e a chave da nota
+autorizada, o CPF ou CNPJ do autor, a data com fuso, a versão do aplicativo, o motivo e a
+justificativa de 15 a 255 caracteres. No exemplo, o cliente já está configurado para o ambiente
+da nota e para o certificado do autor.
+
+```rust
+use dfe::nfse::{
+    ErroEnvioCancelamento, MotivoCancelamento, PedidoCancelamento, ResultadoCancelamento,
+};
+
+let pedido = PedidoCancelamento {
+    ambiente: ambiente_da_nota,
+    chave_acesso: nfse.chave_acesso.clone(),
+    autor,
+    data_hora,
+    versao_aplicativo: "erp".into(),
+    motivo: MotivoCancelamento::ServicoNaoPrestado,
+    justificativa: "Serviço cancelado antes da execução.".into(),
+};
+let assinado = cliente.assinar_cancelamento(&pedido).await?;
+// Guarde assinado.id() e assinado.xml() antes do envio.
+match cliente.transmitir_cancelamento(&assinado).await {
+    Ok(ResultadoCancelamento::Registrado(evento)) => {
+        // Persista evento.id e evento.xml junto à nota e registre o cancelamento.
+    }
+    Ok(ResultadoCancelamento::Rejeitado { erros }) => {
+        // Apresente os códigos e mensagens da rejeição.
+    }
+    Err(ErroEnvioCancelamento::Indeterminado { chave_acesso, .. }) => {
+        // Mantenha a situação pendente. Consulte cliente.consultar_cancelamento(&chave_acesso).
+    }
+    Err(ErroEnvioCancelamento::Local(e)) => {
+        // Trate a falha local e preserve o pedido para retentar.
+    }
+}
+```
+
+Para retomar após reiniciar, use `PedidoCancelamentoAssinado::from_xml(&xml_guardado)`.
+`transmitir_cancelamento` consulta o evento antes de cada envio. Um evento já registrado é
+devolvido diretamente. A ausência confirmada libera o envio dos mesmos bytes.

@@ -14,6 +14,9 @@ Fases do refactor de arquitetura em `planning/ARQUITETURA_REFACTOR.md`.
 ### Added
 - **IBS/CBS na DPS da NFS-e:** `NfseBuilder::ibs_cbs` aceita a classificação fiscal do serviço
   e gera o grupo no leiaute de cada ambiente, com validação do NBS, do CST e do `cClassTrib`.
+- **Cancelamento direto da NFS-e Nacional (101101):** pedido assinado recuperável, validação XSD,
+  envio e consulta pela SEFIN, com conciliação de falha e resposta de evento vinculado.
+  O aceite, a rejeição e a retentativa foram verificados com transporte simulado.
 - [`docs/cobertura.md`](docs/cobertura.md): cobertura da NF-e/NFC-e item por item — serviços da
   SEFAZ, grupos do leiaute, protocolo e contingência —, com as lacunas à vista; resumo no README e
   lacunas do leiaute no roadmap.

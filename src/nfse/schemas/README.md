@@ -1,8 +1,9 @@
-# XSDs oficiais da DPS v1.01
+# XSDs oficiais da DPS e dos eventos v1.01
 
-Embutidos na crate (`src/nfse/xsd.rs`, `include_bytes!`) e usados para validar a DPS depois de
-assinada. Cada pasta contém o schema da DPS e seus imports, extraídos dos pacotes oficiais
-indicados na tabela.
+Embutidos na crate (`src/nfse/xsd.rs`, `include_bytes!`) para validar a DPS, o pedido de
+registro e o evento retornado. A pasta `eventos` reúne três arquivos equivalentes nos dois
+ZIPs (`pedRegEvento`, `evento` e `tiposEventos`), com espaços finais e quebras de linha
+normalizados. Cada ambiente fornece seus próprios tipos simples e esquema de assinatura.
 
 | Pasta | Pacote | SHA-256 do ZIP |
 |---|---|---|
