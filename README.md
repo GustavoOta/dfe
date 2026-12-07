@@ -42,7 +42,7 @@ XML signing, schema validation, DANFE and ESC/POS printing against SEFAZ.*
 |---|---|
 | **NF-e (55)** | Emissão (direta ou em duas etapas, com a chave antes do envio), cancelamento, carta de correção, inutilização, consulta de situação, status do serviço |
 | **NFC-e (65)** | Emissão (inclusive contingência off-line), cancelamento, cancelamento por substituição, QR Code |
-| **NFS-e Nacional** | DPS v1.01 de MEI e Simples Nacional, assinatura, envio e consulta na SEFIN Nacional (*feature* `nfse`) |
+| **NFS-e Nacional** | DPS v1.01 de MEI e Simples Nacional, classificação de IBS/CBS, assinatura, envio e consulta na SEFIN Nacional (*feature* `nfse`) |
 | **Ambiente Nacional** | Distribuição de DF-e por NSU ou chave, manifestação do destinatário |
 | **Tributos** | Todos os grupos de ICMS (Simples e regime normal, ST, DIFAL, partilha, monofásico), IPI, PIS/COFINS de qualquer CST, IBS/CBS |
 | **Impressão** | DANFE em PDF (A4 paginado com logotipo opcional, ou 80 mm), cupom da NFC-e e DANFE simplificado em ESC/POS |
@@ -114,29 +114,48 @@ seis DANFEs A4 de exemplo no modelo da Reforma — detalhes em [DANFE](docs/danf
 
 ### NFS-e Nacional
 
+Para usar IBS/CBS na NFS-e com o código publicado neste repositório, habilite a feature `nfse`
+na dependência do GitHub. Fixe a revisão com `rev` ou mantenha o `Cargo.lock` da aplicação para
+reproduzir o build.
+
 ```toml
-dfe = { version = "0.8", features = ["nfse"] }
+[dependencies]
+dfe = { git = "https://github.com/GustavoOta/dfe", branch = "main", features = ["nfse"] }
 ```
 
-```rust no_run
-use dfe::nfse::{Ambiente, DpsGerada, NfseClient, ResultadoEmissao};
+```rust
+use dfe::nfse::{
+    Ambiente, DpsGerada, IdentificacaoDps, NfseBuilder, Prestador, Servico, Tomador,
+    Tributacao, TributacaoIbsCbs,
+};
+use dfe::DfeError;
 
-async fn emitir_nfse(dps: DpsGerada) -> Result<(), Box<dyn std::error::Error>> {
-    // dps = NfseBuilder::new()…gerar_dps()? — ver docs/nfse.md
-    let cliente = NfseClient::builder()
-        .ambiente(Ambiente::ProducaoRestrita)
-        .cert("./cert.pfx", "senha")
-        .build()?;
-    let assinada = cliente.assinar(&dps).await?; // guarde assinada.id() antes do envio
-    match cliente.transmitir(&assinada).await? {
-        ResultadoEmissao::Autorizada(nfse) => println!("chave {}", nfse.chave_acesso),
-        ResultadoEmissao::Rejeitada(r) => println!("rejeitada: {:?}", r.erros),
+fn montar_dps(
+    ambiente: Ambiente,
+    identificacao: IdentificacaoDps,
+    prestador: Prestador,
+    tomador: Option<Tomador>,
+    servico: Servico, // preencha codigo_nbs com o NBS cadastrado
+    tributacao: Tributacao,
+    classificacao: TributacaoIbsCbs, // cIndOp, CST, cClassTrib e indFinal aplicáveis
+) -> Result<DpsGerada, DfeError> {
+    let mut builder = NfseBuilder::new()
+        .ambiente(ambiente)
+        .identificacao(identificacao)
+        .prestador(prestador)
+        .servico(servico)
+        .tributacao(tributacao)
+        .ibs_cbs(classificacao);
+    if let Some(tomador) = tomador {
+        builder = builder.tomador(tomador);
     }
-    Ok(())
+    builder.gerar_dps()
 }
 ```
 
-Ambientes, adesão do município e problemas conhecidos: [NFS-e Nacional](docs/nfse.md).
+Use o `NfseClient` no mesmo ambiente para assinar, transmitir e consultar a DPS.
+O guia detalha os campos do cadastro e o tratamento de retentativas. [Guia de NFS-e](docs/nfse.md)
+· [Fluxo de envio e consulta](API.md#nfs-e-nacional--dfenfse-feature-nfse).
 
 ---
 
@@ -184,7 +203,7 @@ Perfis (inclusive um sem `libxml2`) e o que fica sempre disponível: [Instalaç�
 | [Cancelamento](docs/cancelamento.md) | `CancelarBuilder` |
 | [Manifestação do destinatário](docs/manifestacao.md) | Ciência, confirmação, desconhecimento, operação não realizada |
 | [Distribuição de DF-e](docs/distribuicao.md) | Consulta por NSU e chave de acesso |
-| [NFS-e Nacional](docs/nfse.md) | Ambientes, adesão do município, exceção do MEI, diagnóstico de acesso |
+| [NFS-e Nacional](docs/nfse.md) | Builder da DPS, IBS/CBS, ambientes, adesão e diagnóstico de acesso |
 | [DANFE](docs/danfe.md) | PDF A4 e 80 mm, modelo da Reforma, amostras |
 | [ESC/POS](docs/escpos.md) | `EscPosBuilder`, `EscPosNFCeBuilder` |
 | [Status do webservice](docs/status-webservice.md) | Disponibilidade por UF e modelo |

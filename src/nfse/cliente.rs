@@ -20,6 +20,7 @@ use flate2::Compression;
 use serde::Deserialize;
 use std::fmt;
 use std::io::Read;
+use std::time::Duration;
 
 /// Teto do XML descompactado de uma resposta (a NFS-e tem poucos KB).
 const LIMITE_XML: u64 = 8 * 1024 * 1024;
@@ -125,7 +126,7 @@ impl From<DfeError> for ErroEnvio {
 pub enum ConsultaDps {
     /// Existe NFS-e gerada a partir da DPS.
     Encontrada { chave_acesso: String },
-    /// A SEFIN respondeu que não há NFS-e para a DPS (HTTP 404).
+    /// A SEFIN confirmou que não há NFS-e para a DPS (HTTP 404, E2404).
     NaoEncontrada,
 }
 
@@ -232,8 +233,8 @@ impl NfseClient {
         }
     }
 
-    /// `GET /dps/{id}`: chave da NFS-e gerada a partir da DPS. Exige que o certificado seja de
-    /// um ator da nota (prestador, tomador ou intermediário).
+    /// `GET /dps/{id}`: chave da NFS-e gerada a partir da DPS. Recebe o Id do XML (com `DPS`),
+    /// e envia só os dígitos à SEFIN. O certificado deve ser de um ator da nota.
     pub async fn consultar_dps(&self, id_dps: &str) -> Result<ConsultaDps> {
         if id_dps.len() != 45
             || !id_dps.starts_with("DPS")
@@ -243,13 +244,21 @@ impl NfseClient {
                 "NFS-e: Id de DPS inválido: {id_dps}"
             )));
         }
-        let url = format!("{}/dps/{id_dps}", base(self.ambiente));
+        let url = format!("{}/dps/{}", base(self.ambiente), &id_dps[3..]);
         let resposta = self
             .requisitar(Requisicao::get(url))
             .await
             .map_err(Falha::em_erro)?;
         match resposta.status {
-            404 => Ok(ConsultaDps::NaoEncontrada),
+            404 => {
+                let json: RespostaJson = ler_json(&resposta)?;
+                let erro = json.erro.map(Mensagem::from);
+                if erro.and_then(|e| e.codigo).as_deref() == Some("E2404") {
+                    Ok(ConsultaDps::NaoEncontrada)
+                } else {
+                    Err(inesperada(&resposta))
+                }
+            }
             200..=299 => {
                 let json: RespostaJson = ler_json(&resposta)?;
                 let chave_acesso = json
@@ -368,7 +377,12 @@ async fn mtls(
     req: Requisicao,
 ) -> std::result::Result<RespostaHttp, Falha> {
     let cert = Cert::from_pfx(cert_path, cert_pass).map_err(Falha::NaoEnviada)?;
-    let cliente = WebService::client(cert.identity).map_err(Falha::NaoEnviada)?;
+    let cliente = WebService::builder()
+        .identity(cert.identity)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| Falha::NaoEnviada(e.into()))?;
     let pedido = match req.corpo {
         Some(corpo) if req.post => cliente
             .post(&req.url)

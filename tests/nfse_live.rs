@@ -12,9 +12,42 @@ mod common;
 use chrono::{FixedOffset, Utc};
 use dfe::nfse::{
     ConsultaDps, Documento, ErroEnvio, IdentificacaoDps, NfseBuilder, NfseClient, Prestador,
-    RegimeTributario, ResultadoEmissao, Servico, TotalTributos, Tributacao,
+    RegimeTributario, ResultadoEmissao, Servico, TotalTributos, Tributacao, TributacaoIbsCbs,
 };
 use rust_decimal::Decimal;
+use std::io::Write;
+use std::path::PathBuf;
+
+fn guardar_xml(nome: &str, xml: &str) {
+    let Some(pasta) = std::env::var_os("DFE_TEST_NFSE_EVIDENCIAS") else {
+        return;
+    };
+    let pasta = PathBuf::from(pasta);
+    std::fs::create_dir_all(&pasta).expect("pasta de evidências");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(pasta.join(nome))
+        .and_then(|mut arquivo| arquivo.write_all(xml.as_bytes()))
+        .expect("guardar XML da homologação sem sobrescrever arquivo");
+}
+
+fn variavel(nome: &str) -> Option<String> {
+    std::env::var(nome).ok().filter(|valor| !valor.is_empty())
+}
+
+fn conferir_ibscbs(xml: &str, nbs: &str, ibs_cbs: &TributacaoIbsCbs) {
+    assert!(xml.contains("<IBSCBS>"));
+    assert!(xml.contains(&format!("<cNBS>{nbs}</cNBS>")));
+    assert!(xml.contains(&format!("<CST>{}</CST>", ibs_cbs.cst)));
+    assert!(xml.contains(&format!(
+        "<cClassTrib>{}</cClassTrib>",
+        ibs_cbs.codigo_classificacao_tributaria
+    )));
+    if let Some(codigo) = &ibs_cbs.codigo_indicador_operacao {
+        assert!(xml.contains(&format!("<cIndOp>{codigo}</cIndOp>")));
+    }
+}
 
 #[tokio::test]
 async fn live_nfse_emite_e_consulta_na_producao_restrita() {
@@ -30,8 +63,27 @@ async fn live_nfse_emite_e_consulta_na_producao_restrita() {
     let agora = Utc::now().with_timezone(&FixedOffset::west_opt(3 * 3600).unwrap());
     let agora = agora - chrono::Duration::nanoseconds(agora.timestamp_subsec_nanos().into());
     let numero = (Utc::now().timestamp() % 900_000_000 + 1) as u64;
+    let total = if nfse.mei {
+        TotalTributos::NaoInformado
+    } else {
+        let percentual = std::env::var("DFE_TEST_NFSE_P_TOT_TRIB_SN")
+            .expect("informe o percentual aproximado de tributos do prestador ME/EPP");
+        TotalTributos::PercentualSimplesNacional(percentual.parse().expect("percentual decimal"))
+    };
 
-    let dps = NfseBuilder::new()
+    let codigo_nbs = variavel("DFE_TEST_NFSE_NBS");
+    let ibs_cbs = variavel("DFE_TEST_NFSE_CST_IBSCBS").map(|cst| TributacaoIbsCbs {
+        codigo_indicador_operacao: variavel("DFE_TEST_NFSE_CINDOP"),
+        cst,
+        codigo_classificacao_tributaria: variavel("DFE_TEST_NFSE_CCLASSTRIB")
+            .expect("informe DFE_TEST_NFSE_CCLASSTRIB para o teste de IBS/CBS"),
+        consumo_pessoal: variavel("DFE_TEST_NFSE_INDFINAL").map(|valor| match valor.as_str() {
+            "0" => false,
+            "1" => true,
+            _ => panic!("DFE_TEST_NFSE_INDFINAL deve ser 0 ou 1"),
+        }),
+    });
+    let builder = NfseBuilder::new()
         .ambiente(common::HOMOLOGACAO_NFSE)
         .identificacao(IdentificacaoDps {
             municipio_emissao: nfse.municipio.clone(),
@@ -54,16 +106,18 @@ async fn live_nfse_emite_e_consulta_na_producao_restrita() {
             municipio_prestacao: nfse.municipio.clone(),
             codigo_tributacao_nacional: nfse.codigo_tributacao_nacional.clone(),
             codigo_tributacao_municipal: nfse.codigo_tributacao_municipal.clone(),
-            codigo_nbs: None,
+            codigo_nbs: codigo_nbs.clone(),
             descricao: "Servico de teste \"dfe\" em producao restrita".into(),
-            // Teste com prestador real: no máximo R$ 1,00.
+            // Teste com prestador real: exatamente R$ 1,00.
             valor: Decimal::new(100, 2),
         })
-        .tributacao(Tributacao {
-            total: TotalTributos::NaoInformado,
-        })
-        .gerar_dps()
-        .expect("DPS");
+        .tributacao(Tributacao { total });
+    let builder = match &ibs_cbs {
+        Some(ibs_cbs) => builder.ibs_cbs(ibs_cbs.clone()),
+        None => builder,
+    };
+    let dps = builder.gerar_dps().expect("DPS");
+    let classificacao = codigo_nbs.as_deref().zip(ibs_cbs.as_ref());
 
     let cliente = NfseClient::builder()
         .ambiente(common::HOMOLOGACAO_NFSE)
@@ -71,6 +125,19 @@ async fn live_nfse_emite_e_consulta_na_producao_restrita() {
         .build()
         .unwrap();
     let assinada = cliente.assinar(&dps).await.expect("assinatura");
+    assert!(assinada.xml().contains("<tpAmb>2</tpAmb>"));
+    assert!(assinada.xml().contains("<vServ>1.00</vServ>"));
+    if let Some((nbs, ibs_cbs)) = classificacao {
+        conferir_ibscbs(assinada.xml(), nbs, ibs_cbs);
+    }
+    assert_eq!(
+        cliente
+            .consultar_dps(assinada.id())
+            .await
+            .expect("consulta da série/número"),
+        ConsultaDps::NaoEncontrada
+    );
+    guardar_xml(&format!("{}-dps.xml", assinada.id()), assinada.xml());
     eprintln!("DPS {}", assinada.id());
 
     match cliente.transmitir(&assinada).await {
@@ -80,6 +147,17 @@ async fn live_nfse_emite_e_consulta_na_producao_restrita() {
                 n.chave_acesso, n.alertas
             );
             assert!(n.xml.contains(&n.chave_acesso));
+            assert!(n.xml.contains("<tpAmb>2</tpAmb>"));
+            assert!(n.xml.contains("<vServ>1.00</vServ>"));
+            assert_eq!(n.chave_acesso.len(), 50);
+            assert!(n
+                .chave_acesso
+                .bytes()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase()));
+            guardar_xml(&format!("{}-nfse.xml", n.chave_acesso), &n.xml);
+            if let Some((nbs, ibs_cbs)) = classificacao {
+                conferir_ibscbs(&n.xml, nbs, ibs_cbs);
+            }
             assert_eq!(
                 cliente.consultar_dps(assinada.id()).await.unwrap(),
                 ConsultaDps::Encontrada {
@@ -88,6 +166,11 @@ async fn live_nfse_emite_e_consulta_na_producao_restrita() {
             );
             let consultada = cliente.consultar_nfse(&n.chave_acesso).await.unwrap();
             assert!(consultada.xml.contains(assinada.id()));
+            assert!(consultada.xml.contains("<tpAmb>2</tpAmb>"));
+            assert!(consultada.xml.contains("<vServ>1.00</vServ>"));
+            if let Some((nbs, ibs_cbs)) = classificacao {
+                conferir_ibscbs(&consultada.xml, nbs, ibs_cbs);
+            }
         }
         Ok(ResultadoEmissao::Rejeitada(r)) => {
             panic!(

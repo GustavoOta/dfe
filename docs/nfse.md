@@ -4,12 +4,12 @@ Emissão de NFS-e pela **SEFIN Nacional** (Emissor Público Nacional): a crate m
 assina, confere no XSD oficial, transmite e consulta. Exemplo completo de uso em
 [`API.md`](../API.md#nfs-e-nacional--dfenfse-feature-nfse).
 
-```toml
-dfe = { version = "…", features = ["nfse"] }
-```
+Para consumir a API de IBS/CBS deste repositório, habilite `nfse` na
+[dependência Git](../README.md#nfs-e-nacional) do `Cargo.toml`.
 
 Escopo atual: prestador **MEI** ou **Simples Nacional**, serviço nacional **sem retenção** de ISSQN.
-Ainda não: grupo IBS/CBS, retenções, regime normal, eventos (cancelamento/substituição) e DANFSe.
+O builder aceita a classificação de IBS/CBS para serviços regulares. Retenções, regime
+normal, eventos de NFS-e e DANFSe ficam para as próximas entregas.
 
 ### Regras que o builder confere antes de gerar a DPS
 
@@ -22,6 +22,41 @@ Ainda não: grupo IBS/CBS, retenções, regime normal, eventos (cancelamento/sub
 
 O XSD de produção publicado tem um defeito no padrão da série (`^`/`$` literais); a crate embute
 a versão corrigida dessa única linha — detalhe em `src/nfse/schemas/README.md`.
+
+## IBS/CBS na DPS
+
+IBS/CBS faz parte da API pública de emissão de NFS-e. Na emissão regular de serviço nacional
+por MEI ou Simples Nacional, declare o grupo com `NfseBuilder::ibs_cbs` sempre que a operação
+exigir os campos. A aplicação fornece a classificação aplicável, incluindo quando declarar
+o grupo conforme o regime, a competência e a operação. [Cronograma oficial da NFS-e](https://www.gov.br/nfse/pt-br/noticias/cgnfs-e-informa-ato-conjunto-rfb-cgibs-no-7-2026-atualiza-o-cronograma-de-obrigatoriedade-de-emissao-da-nfs-e-para-ibs-e-cbs/).
+
+| Dado no cadastro fiscal | Campo Rust | Formato no XML |
+|---|---|---|
+| NBS do serviço | `Servico::codigo_nbs` | `cNBS` com 9 dígitos, obrigatório quando se usa `.ibs_cbs(...)` |
+| Indicador da operação | `TributacaoIbsCbs::codigo_indicador_operacao` | `cIndOp` com 6 dígitos. Obrigatório no endpoint de produção v1.01 (NT 004). Em homologação use `None` se o indicador for inaplicável à classificação |
+| Situação tributária | `TributacaoIbsCbs::cst` | `CST` com 3 dígitos |
+| Classificação tributária | `TributacaoIbsCbs::codigo_classificacao_tributaria` | `cClassTrib` com 6 dígitos. Os 3 primeiros correspondem ao CST |
+| Uso ou consumo pessoal | `TributacaoIbsCbs::consumo_pessoal` | `indFinal` com `Some(true)` para `1`, `Some(false)` para `0` ou `None` para omitir |
+
+1. Passe os códigos como texto e preserve os zeros à esquerda. Use a classificação fiscal do
+   serviço conforme as [tabelas oficiais da reforma tributária](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/rtc).
+2. Monte a DPS com `NfseBuilder::new()`, preencha o serviço já com NBS e passe
+   `.ibs_cbs(TributacaoIbsCbs { ... })` antes de `.gerar_dps()`. Quando a operação puder ser
+   declarada sem IBS/CBS, omita o método. [Exemplo do builder](../README.md#nfs-e-nacional).
+3. Use o mesmo ambiente no `NfseClient`. `assinar()` aplica a assinatura e valida o XML no XSD
+   correspondente. Guarde o ID e a DPS assinada antes de `transmitir()`. Se o retorno for
+   indeterminado, consulte esse ID antes de retransmitir. [Fluxo da API](../API.md#nfs-e-nacional--dfenfse-feature-nfse).
+4. Ao receber a autorização, guarde o XML original da NFS-e devolvido pela SEFIN. Use esse XML
+   como fonte do grupo de IBS/CBS e dos totais retornados pelo autorizador.
+
+O cliente atende à DPS v1.01 e seleciona o endpoint pelo ambiente. Em produção usa o
+leiaute v1.01 da NT 004, disponível durante a transição para os endpoints v1.02.
+[Comunicado oficial sobre a transição da SEFIN](https://www.gov.br/nfse/pt-br/noticias/releases-1-2-e-3-da-nota-tecnica-009-entram-em-producao-em-07-de-dezembro).
+
+A DPS assinada com IBS/CBS foi validada localmente nos XSDs dos dois ambientes.
+Em produção restrita, a SEFIN autorizou e permitiu consultar uma NFS-e de R$ 1,00 com os
+campos de IBS/CBS. Para repetir o cenário em homologação, use o teste `nfse_live` e as
+variáveis documentadas em [`env.example`](../env.example).
 
 ---
 
@@ -68,7 +103,7 @@ GET https://adn.nfse.gov.br/parametrizacao/{códigoIBGE}/convenio               
 ### Exceção do MEI (Anexo I oficial)
 
 Pela aba de regras da DPS do Anexo I (produção v1.01-20260209 e produção restrita
-v1.01-20261020), as regras de convênio do município emissor **não se aplicam a MEI**
+v1.01-20261124), as regras de convênio do município emissor **não se aplicam a MEI**
 (`opSimpNac = 2`):
 
 | Regra | Exige | Exceção |
@@ -86,10 +121,8 @@ município naquele ambiente não há emissão.
 
 1. Pedir à prefeitura que ative o convênio também no ambiente de testes.
 2. Testar com uma empresa de outro município ativo na restrita.
-3. Emitir uma NFS-e **real** de valor simbólico e cancelar — é documento fiscal de verdade: conferir
-   antes o **prazo de cancelamento** do município, descrever como teste de integração, emitir sem
-   tomador (ou com tomador de acordo), cancelar em seguida e avisar o contador. A crate ainda não
-   tem o evento de cancelamento: cancelar pelo portal do Emissor Nacional.
+3. Validar a DPS localmente com o XSD e o transporte simulado enquanto a homologação estiver
+   indisponível.
 
 ---
 
@@ -139,8 +172,10 @@ produção responde com o mesmo certificado.
   "erro": { "codigo": "E2404", "descricao": "Não foi gerada uma NFS-e com o identificador de DPS informado" } }
 ```
 
-HTTP 404 → `ConsultaDps::NaoEncontrada`. A SEFIN responde em camelCase e com `erro` no singular; o
-Swagger do ADN publica PascalCase (`Erros`, `Alertas`). A crate lê as duas formas.
+O método recebe o Id do XML com prefixo `DPS` e envia só os 42 dígitos na URL. HTTP 404 com
+`E2404` confirma `ConsultaDps::NaoEncontrada`. O teste de homologação de 07/12/2026 confirmou
+`E2400` com prefixo e `E2404` sem prefixo para a mesma DPS ausente. A crate interpreta as
+respostas em camelCase ou PascalCase.
 
 ---
 
@@ -157,4 +192,4 @@ Swagger do ADN publica PascalCase (`Erros`, `Alertas`). A crate lê as duas form
 
 - [Manual Integrado do SN NFS-e](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/manualintegradosnnfse_v1-00-02-producao.pdf) — §6.1.4, padrão de assinatura
 - [APIs — Produção Restrita e Produção](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/apis-prod-restrita-e-producao)
-- Anexo I — [produção](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo_i-sefin_adn-dps_nfse-snnfse-v1-01-20260209.xlsx) · [produção restrita](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_i-sefin_adn-dps_nfse-snnfse_prodrest-v1-01-20261020.xlsx)
+- Anexo I — [produção](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo_i-sefin_adn-dps_nfse-snnfse-v1-01-20260209.xlsx) · [produção restrita](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexo_i-sefin_adn-dps_nfse-snnfse_prodrest-v1-01-20261124.xlsx)

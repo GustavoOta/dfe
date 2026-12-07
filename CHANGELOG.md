@@ -5,7 +5,15 @@ Fases do refactor de arquitetura em `planning/ARQUITETURA_REFACTOR.md`.
 
 ## [Unreleased]
 
+### Fixed
+- **NFS-e Nacional:** leiaute de homologação de 24/11/2026 com `indDest` no grupo `infDPS`.
+  A consulta SEFIN remove o prefixo XML `DPS` na URL e exige `E2404` para confirmar ausência.
+  O cliente deixa de seguir redirecionamentos. Emissão e consultas confirmadas em homologação
+  com uma DPS de R$ 1,00 de prestador do Simples Nacional.
+
 ### Added
+- **IBS/CBS na DPS da NFS-e:** `NfseBuilder::ibs_cbs` aceita a classificação fiscal do serviço
+  e gera o grupo no leiaute de cada ambiente, com validação do NBS, do CST e do `cClassTrib`.
 - [`docs/cobertura.md`](docs/cobertura.md): cobertura da NF-e/NFC-e item por item — serviços da
   SEFAZ, grupos do leiaute, protocolo e contingência —, com as lacunas à vista; resumo no README e
   lacunas do leiaute no roadmap.

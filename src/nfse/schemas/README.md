@@ -2,12 +2,12 @@
 
 Embutidos na crate (`src/nfse/xsd.rs`, `include_bytes!`) e usados para validar a DPS depois de
 assinada. Cada pasta contém o schema da DPS e seus imports, extraídos dos pacotes oficiais
-consultados em 18/11/2026.
+indicados na tabela.
 
 | Pasta | Pacote | SHA-256 do ZIP |
 |---|---|---|
-| `prod` | [Produção v1.01-20260209](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/nfse-esquemas_xsd-v1-01-20260209.zip) | `e7935cbd9470527c6cc32984c1b2263e614183bf0139ce2733eaaed2de9a8072` |
-| `rest` | [Produção restrita v1.01-20261020](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/esquemas_prod_restrita_20261020.zip) | `25fdcecc651a67a216496ab10d7566631e6ed10f721e37d62c7845dadb0ea267` |
+| `prod` | [Produção v1.01-20260209](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/esquemas-xsd-v1.01-20260209.zip) | `e7935cbd9470527c6cc32984c1b2263e614183bf0139ce2733eaaed2de9a8072` |
+| `rest` | [Produção restrita v1.01-20261124](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/esquemas-xsd-producao-restrita-20261124.zip) | `1ca83c1a7929f6d5684c9a17700fe3d3a375e4ea12b7ccb832bfc369768902c0` |
 
 ## Única alteração: `TSSerieDPS` no pacote de produção
 
@@ -15,7 +15,8 @@ O original de produção usa `^0{0,4}\d{1,5}$` em `TSSerieDPS` (`prod/tiposSimpl
 Na sintaxe de expressão regular do XSD, `^` e `$` **não são âncoras**: o padrão já casa com o
 valor inteiro, e o libxml2 lê os dois como caracteres literais. Com o original, toda DPS de
 produção era reprovada na série. A linha passou a `0{0,4}\d{1,5}`, que é o que o padrão quer
-dizer. Nenhuma outra linha mudou; `rest` está intacto.
+dizer. A pasta `rest` usa os esquemas oficiais com normalização de quebras de linha e remoção
+de uma tabulação final de linha.
 
 | Arquivo (LF) | SHA-256 |
 |---|---|

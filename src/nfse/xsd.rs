@@ -33,7 +33,7 @@ static PRODUCAO: Pacote = [
     ),
 ];
 
-/// Produção restrita v1.01-20261020, sem alteração.
+/// Produção restrita v1.01-20261124, sem alteração.
 static PRODUCAO_RESTRITA: Pacote = [
     (
         "DPS_v1.01.xsd",
@@ -62,7 +62,7 @@ fn pasta(ambiente: Ambiente) -> Result<&'static Path> {
         Ambiente::ProducaoRestrita => (
             &PASTA_RESTRITA,
             &PRODUCAO_RESTRITA,
-            "dfe_schemas_dps_v1.01_20261020",
+            "dfe_schemas_dps_v1.01_20261124",
         ),
     };
     celula

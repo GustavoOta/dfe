@@ -71,6 +71,26 @@ fn gera_id_e_preserva_os_dados_no_xml() {
     assert!(dps.xml().contains("Suporte &amp; manutenção &lt;teste&gt;"));
     assert!(dps.xml().contains("<xNome>Tomador &amp; Cia</xNome>"));
     assert!(!dps.xml().contains("<finNFSe>"));
+    assert!(!dps.xml().contains("<indDest>"));
+}
+
+#[test]
+fn homologacao_informa_o_proprio_adquirente_com_ou_sem_tomador_identificado() {
+    let mut em_teste = servico("3529906");
+    em_teste.valor = Decimal::ONE;
+    let dps = builder(Ambiente::ProducaoRestrita, "3529906")
+        .servico(em_teste.clone())
+        .gerar_dps()
+        .unwrap();
+    assert!(dps.xml().contains("</prest><indDest>0</indDest><serv>"));
+
+    let dps = builder(Ambiente::ProducaoRestrita, "3529906")
+        .servico(em_teste)
+        .tomador(tomador())
+        .gerar_dps()
+        .unwrap();
+    assert!(dps.xml().contains("</toma><indDest>0</indDest><serv>"));
+    assert!(!dps.xml().contains("<dest>"));
 }
 
 #[test]

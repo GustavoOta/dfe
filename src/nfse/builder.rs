@@ -13,6 +13,15 @@ pub enum Ambiente {
     ProducaoRestrita,
 }
 
+impl Ambiente {
+    fn codigo(self) -> u8 {
+        match self {
+            Self::Producao => 1,
+            Self::ProducaoRestrita => 2,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Documento {
     /// Onze dígitos, sem máscara.
@@ -73,6 +82,19 @@ pub struct Tributacao {
     pub total: TotalTributos,
 }
 
+/// Classificação do IBS e da CBS fornecida pelo cadastro fiscal do serviço.
+#[derive(Clone, Debug)]
+pub struct TributacaoIbsCbs {
+    /// Indicador da operação (cIndOp). Obrigatório no leiaute de produção da NT 004.
+    pub codigo_indicador_operacao: Option<String>,
+    /// Código de situação tributária (CST), em três dígitos.
+    pub cst: String,
+    /// Classificação tributária (cClassTrib), em seis dígitos, iniciada pelo CST.
+    pub codigo_classificacao_tributaria: String,
+    /// Indicador de uso ou consumo pessoal do art. 57 da LC 214/2025.
+    pub consumo_pessoal: Option<bool>,
+}
+
 #[derive(Clone, Debug)]
 pub struct DpsGerada {
     pub(super) ambiente: Ambiente,
@@ -105,6 +127,7 @@ pub struct NfseBuilder {
     tomador: Option<Tomador>,
     servico: Option<Servico>,
     tributacao: Option<Tributacao>,
+    ibs_cbs: Option<TributacaoIbsCbs>,
     desconto_incondicionado: Decimal,
 }
 
@@ -140,6 +163,15 @@ impl NfseBuilder {
 
     pub fn tributacao(mut self, tributacao: Tributacao) -> Self {
         self.tributacao = Some(tributacao);
+        self
+    }
+
+    /// Declara IBS/CBS em uma DPS de emissão regular.
+    ///
+    /// Passe a classificação fiscal da operação e informe o NBS em
+    /// [`Servico::codigo_nbs`]. Preserve os zeros à esquerda nos códigos.
+    pub fn ibs_cbs(mut self, tributacao: TributacaoIbsCbs) -> Self {
+        self.ibs_cbs = Some(tributacao);
         self
     }
 
@@ -201,6 +233,9 @@ impl NfseBuilder {
         if let Some(codigo) = &servico.codigo_nbs {
             digitos("cNBS", codigo, 9)?;
         }
+        if let Some(ibs_cbs) = &self.ibs_cbs {
+            ibs_cbs.validar(ambiente, &servico, ident.competencia)?;
+        }
         texto("xDescServ", &servico.descricao, 2000)?;
         decimal("vServ", servico.valor, 1_000_000_000_000_000)?;
         if servico.valor.is_zero() {
@@ -240,14 +275,7 @@ impl NfseBuilder {
                 xml.create_element("infDPS")
                     .with_attribute(("Id", id.as_str()))
                     .write_inner_content(|xml| {
-                        tag(
-                            xml,
-                            "tpAmb",
-                            match ambiente {
-                                Ambiente::Producao => "1",
-                                Ambiente::ProducaoRestrita => "2",
-                            },
-                        )?;
+                        tag(xml, "tpAmb", &ambiente.codigo().to_string())?;
                         tag(
                             xml,
                             "dhEmi",
@@ -269,13 +297,82 @@ impl NfseBuilder {
                                 tag(xml, "xNome", &tomador.nome)
                             })?;
                         }
+                        if ambiente == Ambiente::ProducaoRestrita {
+                            // Este builder cobre o serviço destinado ao próprio adquirente.
+                            tag(xml, "indDest", "0")?;
+                        }
                         escrever_servico(xml, ambiente, &servico)?;
-                        escrever_valores(xml, servico.valor, desconto, tributacao.total)
+                        escrever_valores(xml, servico.valor, desconto, tributacao.total)?;
+                        if let Some(ibs_cbs) = &self.ibs_cbs {
+                            ibs_cbs.escrever(xml, ambiente)?;
+                        }
+                        Ok(())
                     })?;
                 Ok(())
             })?;
         let xml = String::from_utf8(xml.into_inner()).map_err(|e| DfeError::Xml(e.to_string()))?;
         Ok(DpsGerada { ambiente, id, xml })
+    }
+}
+
+impl TributacaoIbsCbs {
+    fn validar(&self, ambiente: Ambiente, servico: &Servico, competencia: NaiveDate) -> Result<()> {
+        if competencia.year() < 2026 {
+            return Err(DfeError::Validacao(
+                "DPS: a declaração de IBS/CBS exige competência a partir de 2026 (E0850)".into(),
+            ));
+        }
+        if servico.codigo_nbs.is_none() {
+            return Err(invalido("cNBS para a declaração de IBS/CBS"));
+        }
+        match &self.codigo_indicador_operacao {
+            Some(codigo) => digitos("cIndOp", codigo, 6)?,
+            None if ambiente == Ambiente::Producao => return Err(invalido("cIndOp")),
+            None => {}
+        }
+        digitos("CST", &self.cst, 3)?;
+        digitos("cClassTrib", &self.codigo_classificacao_tributaria, 6)?;
+        if !self.codigo_classificacao_tributaria.starts_with(&self.cst) {
+            return Err(DfeError::Validacao(
+                "DPS: o cClassTrib informado não pertence ao CST do IBS/CBS (E0959)".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn escrever(&self, xml: &mut Writer<Vec<u8>>, ambiente: Ambiente) -> io::Result<()> {
+        xml.create_element("IBSCBS").write_inner_content(|xml| {
+            // Na NT 004, finalidade e destinatário ficam dentro de IBSCBS.
+            if ambiente == Ambiente::Producao {
+                tag(xml, "finNFSe", "0")?;
+            }
+            if let Some(consumo_pessoal) = self.consumo_pessoal {
+                tag(xml, "indFinal", if consumo_pessoal { "1" } else { "0" })?;
+            }
+            if let Some(codigo) = &self.codigo_indicador_operacao {
+                tag(xml, "cIndOp", codigo)?;
+            }
+            if ambiente == Ambiente::Producao {
+                tag(xml, "indDest", "0")?;
+            }
+            xml.create_element("valores").write_inner_content(|xml| {
+                xml.create_element("trib").write_inner_content(|xml| {
+                    let classificar = |xml: &mut Writer<Vec<u8>>| {
+                        tag(xml, "CST", &self.cst)?;
+                        tag(xml, "cClassTrib", &self.codigo_classificacao_tributaria)
+                    };
+                    if ambiente == Ambiente::Producao {
+                        xml.create_element("gIBSCBS").write_inner_content(classificar)?;
+                    } else {
+                        classificar(xml)?;
+                    }
+                    Ok(())
+                })?;
+                Ok(())
+            })?;
+            Ok(())
+        })?;
+        Ok(())
     }
 }
 

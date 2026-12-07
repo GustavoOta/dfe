@@ -13,7 +13,7 @@ mod xsd;
 pub use assinatura::DpsAssinada;
 pub use builder::{
     Ambiente, Documento, DpsGerada, IdentificacaoDps, NfseBuilder, Prestador, RegimeTributario,
-    Servico, Tomador, TotalTributos, Tributacao,
+    Servico, Tomador, TotalTributos, Tributacao, TributacaoIbsCbs,
 };
 pub use cliente::{
     ConsultaDps, ErroEnvio, Mensagem, NfseAutorizada, NfseClient, NfseClientBuilder,

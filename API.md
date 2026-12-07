@@ -682,7 +682,10 @@ assinatura segue o Manual Integrado do SN NFS-e (§6.1.4): mesmo perfil da NF-e 
 SHA-1, C14N, enveloped). A DPS assinada é conferida no XSD do ambiente, embutido na crate.
 
 ```rust
-use dfe::nfse::{Ambiente, ConsultaDps, ErroEnvio, NfseBuilder, NfseClient, ResultadoEmissao};
+use dfe::nfse::{
+    Ambiente, ConsultaDps, ErroEnvio, NfseBuilder, NfseClient, ResultadoEmissao,
+    TributacaoIbsCbs,
+};
 
 let cliente = NfseClient::builder()
     .ambiente(Ambiente::ProducaoRestrita)   // obrigatório; Producao = https://sefin.nfse.gov.br
@@ -694,8 +697,14 @@ let dps = NfseBuilder::new()
     .identificacao(identificacao)           // série, número, dhEmi, competência, cLocEmi
     .prestador(prestador)
     .tomador(tomador)                       // opcional
-    .servico(servico)
+    .servico(servico)                       // inclua Servico::codigo_nbs
     .tributacao(tributacao)
+    .ibs_cbs(TributacaoIbsCbs {
+        codigo_indicador_operacao,          // Option<String> · cIndOp
+        cst,                                // String · CST
+        codigo_classificacao_tributaria,    // String · cClassTrib
+        consumo_pessoal,                    // Option<bool> · indFinal
+    })
     .gerar_dps()?;
 
 let assinada = cliente.assinar(&dps).await?;
@@ -720,9 +729,15 @@ match cliente.transmitir(&assinada).await {
 - **Ambiente travado:** assinar ou transmitir DPS de um ambiente num cliente de outro é
   `DfeError::Validacao`, sem envio.
 - **`consultar_dps`** só devolve a chave a um ator da nota (prestador, tomador, intermediário).
-  `NaoEncontrada` é o HTTP 404.
+  O método recebe o Id do XML com prefixo `DPS`. A URL usa os 42 dígitos, e `NaoEncontrada`
+  exige a resposta HTTP 404 com código `E2404`.
 - **Texto:** quebra de linha sai como LF; `&`, `<` e `>` viram entidade e aspas vão literais
   (forma canônica do C14N, sem a qual o digest diverge — rejeição E0714).
-- **Fora desta versão:** grupo IBS/CBS, retenções, eventos (cancelamento/substituição) e DANFSe.
+- **IBS/CBS da NFS-e.** Chame `NfseBuilder::ibs_cbs` quando a operação exigir a declaração.
+  A classificação vem do cadastro fiscal do consumidor da biblioteca. Guarde os códigos como
+  texto para preservar zeros à esquerda. `gerar_dps()` confere formato e coerência entre CST e
+  classificação, e `assinar()` valida o XML contra o XSD do ambiente. Veja os campos e as
+  diferenças entre os leiautes no [guia de IBS/CBS da NFS-e](docs/nfse.md#ibscbs-na-dps).
+- **Pendentes:** retenções, eventos de NFS-e e DANFSe.
 - **Ambientes, convênio do município e problemas conhecidos** (adesão separada por ambiente,
   exceção do MEI, 403 da produção restrita): [`docs/nfse.md`](docs/nfse.md).

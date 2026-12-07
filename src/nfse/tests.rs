@@ -19,6 +19,10 @@ fn pfx() -> String {
 }
 
 fn dps(ambiente: Ambiente, descricao: &str) -> DpsGerada {
+    montar_dps(ambiente, descricao).gerar_dps().unwrap()
+}
+
+fn montar_dps(ambiente: Ambiente, descricao: &str) -> NfseBuilder {
     NfseBuilder::new()
         .ambiente(ambiente)
         .identificacao(IdentificacaoDps {
@@ -49,8 +53,132 @@ fn dps(ambiente: Ambiente, descricao: &str) -> DpsGerada {
         .tributacao(Tributacao {
             total: TotalTributos::PercentualSimplesNacional(Decimal::new(675, 2)),
         })
+}
+
+fn manutencao() -> Servico {
+    Servico {
+        municipio_prestacao: "3529906".into(),
+        codigo_tributacao_nacional: "140101".into(),
+        codigo_tributacao_municipal: None,
+        codigo_nbs: Some("120013110".into()),
+        descricao: "Manutenção de veículo".into(),
+        valor: Decimal::ONE,
+    }
+}
+
+fn ibs_cbs_manutencao() -> TributacaoIbsCbs {
+    TributacaoIbsCbs {
+        codigo_indicador_operacao: Some("050101".into()),
+        cst: "000".into(),
+        codigo_classificacao_tributaria: "000001".into(),
+        consumo_pessoal: Some(false),
+    }
+}
+
+#[tokio::test]
+async fn ibs_cbs_da_dps_assinada_valida_no_xsd_dos_dois_ambientes() {
+    for ambiente in [Ambiente::Producao, Ambiente::ProducaoRestrita] {
+        let gerada = montar_dps(ambiente, "Serviço de manutenção")
+            .servico(manutencao())
+            .ibs_cbs(ibs_cbs_manutencao())
+            .gerar_dps()
+            .unwrap();
+        let (c, _) = cliente(ambiente, vec![]);
+        let assinada = c.assinar(&gerada).await.unwrap();
+        let xml = assinada.xml();
+        assert_eq!(tag(xml, "cNBS"), "120013110");
+        assert_eq!(tag(xml, "vServ"), "1.00");
+        assert!(xml.contains("</valores><IBSCBS>"));
+        assert_eq!(xml.matches("<finNFSe>0</finNFSe>").count(), 1);
+        assert_eq!(xml.matches("<indDest>0</indDest>").count(), 1);
+        let grupo = tag(xml, "IBSCBS");
+        assert_eq!(tag(grupo, "indFinal"), "0");
+        assert_eq!(tag(grupo, "cIndOp"), "050101");
+        let trib = tag(grupo, "trib");
+        let classificacao = "<CST>000</CST><cClassTrib>000001</cClassTrib>";
+        match ambiente {
+            Ambiente::Producao => {
+                assert_eq!(tag(grupo, "finNFSe"), "0");
+                assert_eq!(tag(grupo, "indDest"), "0");
+                assert_eq!(tag(trib, "gIBSCBS"), classificacao);
+            }
+            Ambiente::ProducaoRestrita => assert_eq!(trib, classificacao),
+        }
+    }
+}
+
+#[test]
+fn ibs_cbs_rejeita_nbs_ausente_e_codigos_invalidos() {
+    let mut sem_nbs = manutencao();
+    sem_nbs.codigo_nbs = None;
+    for (servico, ibs_cbs, campo) in [
+        (sem_nbs, ibs_cbs_manutencao(), "cNBS"),
+        (
+            manutencao(),
+            TributacaoIbsCbs {
+                codigo_indicador_operacao: Some("50101".into()),
+                ..ibs_cbs_manutencao()
+            },
+            "cIndOp",
+        ),
+        (
+            manutencao(),
+            TributacaoIbsCbs {
+                cst: "20A".into(),
+                ..ibs_cbs_manutencao()
+            },
+            "CST",
+        ),
+        (
+            manutencao(),
+            TributacaoIbsCbs {
+                codigo_classificacao_tributaria: "20001".into(),
+                ..ibs_cbs_manutencao()
+            },
+            "cClassTrib",
+        ),
+        (
+            manutencao(),
+            TributacaoIbsCbs {
+                codigo_classificacao_tributaria: "200001".into(),
+                ..ibs_cbs_manutencao()
+            },
+            "E0959",
+        ),
+    ] {
+        let erro = montar_dps(Ambiente::ProducaoRestrita, "Serviço de manutenção")
+            .servico(servico)
+            .ibs_cbs(ibs_cbs)
+            .gerar_dps()
+            .unwrap_err();
+        assert!(matches!(erro, DfeError::Validacao(msg) if msg.contains(campo)));
+    }
+}
+
+#[tokio::test]
+async fn ibs_cbs_sem_cindop_quando_nao_aplicavel_no_leiaute_novo() {
+    let ibs_cbs = TributacaoIbsCbs {
+        codigo_indicador_operacao: None,
+        cst: "410".into(),
+        codigo_classificacao_tributaria: "410001".into(),
+        consumo_pessoal: None,
+    };
+    let ambiente = Ambiente::ProducaoRestrita;
+    let dps = montar_dps(ambiente, "Serviço")
+        .ibs_cbs(ibs_cbs.clone())
         .gerar_dps()
-        .unwrap()
+        .unwrap();
+    let (c, _) = cliente(ambiente, vec![]);
+    let assinada = c.assinar(&dps).await.unwrap();
+    let grupo = tag(assinada.xml(), "IBSCBS");
+    assert!(!grupo.contains("<cIndOp>"));
+    assert!(!grupo.contains("<indFinal>"));
+    assert_eq!(tag(grupo, "cClassTrib"), "410001");
+    let erro = montar_dps(Ambiente::Producao, "Serviço")
+        .ibs_cbs(ibs_cbs)
+        .gerar_dps()
+        .unwrap_err();
+    assert!(matches!(erro, DfeError::Validacao(msg) if msg.contains("cIndOp")));
 }
 
 fn cliente(
@@ -480,7 +608,8 @@ async fn consulta_dps_encontrada_ausente_e_negada() {
                 200,
                 &serde_json::json!({"idDps": a.id(), "chaveAcesso": chave()}).to_string(),
             ),
-            http(404, ""),
+            http(404, DPS_INEXISTENTE_SEFIN),
+            http(404, "<html>Not Found</html>"),
             http(
                 403,
                 r#"{"erros":[{"Codigo":"E9999","Descricao":"Certificado não é ator da DPS"}]}"#,
@@ -497,6 +626,10 @@ async fn consulta_dps_encontrada_ausente_e_negada() {
         c.consultar_dps(a.id()).await.unwrap(),
         ConsultaDps::NaoEncontrada
     );
+    assert!(matches!(
+        c.consultar_dps(a.id()).await,
+        Err(DfeError::Webservice(_))
+    ));
     let erro = c.consultar_dps(a.id()).await.unwrap_err();
     assert!(
         matches!(&erro, DfeError::Webservice(m) if m.contains("403") && m.contains("E9999")),
@@ -509,7 +642,7 @@ async fn consulta_dps_encontrada_ausente_e_negada() {
         pedidos[0].url,
         format!(
             "https://sefin.producaorestrita.nfse.gov.br/SefinNacional/dps/{}",
-            a.id()
+            &a.id()[3..]
         )
     );
 }
@@ -517,7 +650,7 @@ async fn consulta_dps_encontrada_ausente_e_negada() {
 /// Corpo literal devolvido pela SEFIN de **produção** em 23-11-2026 a um `GET /dps/{id}` de DPS
 /// inexistente (HTTP 404, `application/json`), com A1 de contribuinte. Trava o contrato real:
 /// camelCase, `erro` no singular, código E2404.
-const DPS_INEXISTENTE_PRODUCAO: &str = r#"{
+const DPS_INEXISTENTE_SEFIN: &str = r#"{
   "tipoAmbiente": 0,
   "dataHoraProcessamento": "2026-11-23T18:21:21.6638409-03:00",
   "erro": {
@@ -531,7 +664,7 @@ async fn consulta_dps_inexistente_com_a_resposta_real_da_sefin() {
     let a = assinada(Ambiente::Producao).await;
     let (c, falso) = cliente(
         Ambiente::Producao,
-        vec![http(404, DPS_INEXISTENTE_PRODUCAO)],
+        vec![http(404, DPS_INEXISTENTE_SEFIN)],
     );
     assert_eq!(
         c.consultar_dps(a.id()).await.unwrap(),
@@ -539,7 +672,7 @@ async fn consulta_dps_inexistente_com_a_resposta_real_da_sefin() {
     );
     assert_eq!(
         falso.pedidos.lock().unwrap()[0].url,
-        format!("https://sefin.nfse.gov.br/SefinNacional/dps/{}", a.id())
+        format!("https://sefin.nfse.gov.br/SefinNacional/dps/{}", &a.id()[3..])
     );
 }
 
