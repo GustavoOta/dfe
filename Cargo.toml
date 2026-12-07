@@ -1,6 +1,6 @@
 [package]
 name = "dfe"
-version = "0.8.3"
+version = "0.8.4"
 edition = "2021"
 description = "NF-e, NFC-e e NFS-e Nacional em Rust: emissão, eventos, assinatura, XSD, DANFE e ESC/POS na SEFAZ (27 UFs). Brazilian electronic invoices (nota fiscal) for SEFAZ."
 license = "MIT"
