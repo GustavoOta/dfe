@@ -189,3 +189,146 @@ async fn live_nfse_emite_e_consulta_na_producao_restrita() {
         Err(e) => panic!("{e}"),
     }
 }
+
+/// Substituição real: emite uma NFS-e de R$ 1,00 e a substitui por outra com a descrição
+/// corrigida; confere que a substituta aponta a antiga. Opt-in além do `.env` da NFS-e:
+/// `DFE_TEST_NFSE_SUBSTITUICAO=1` (são duas notas por rodada).
+#[tokio::test]
+async fn live_nfse_substitui_na_producao_restrita() {
+    use dfe::nfse::{MotivoSubstituicao, Substituicao};
+
+    let Some(nfse) = common::live_nfse() else {
+        eprintln!("SKIP: DFE_TEST_NFSE_* não configurados");
+        return;
+    };
+    if variavel("DFE_TEST_NFSE_SUBSTITUICAO").as_deref() != Some("1") {
+        eprintln!("SKIP: DFE_TEST_NFSE_SUBSTITUICAO=1 não informado");
+        return;
+    }
+    let cliente = NfseClient::builder()
+        .ambiente(common::HOMOLOGACAO_NFSE)
+        .cert(nfse.cert_path.clone(), nfse.cert_pass.clone())
+        .build()
+        .unwrap();
+    let agora = Utc::now().with_timezone(&FixedOffset::west_opt(3 * 3600).unwrap());
+    let agora = agora - chrono::Duration::nanoseconds(agora.timestamp_subsec_nanos().into());
+    let total = if nfse.mei {
+        TotalTributos::NaoInformado
+    } else {
+        TotalTributos::PercentualSimplesNacional(
+            std::env::var("DFE_TEST_NFSE_P_TOT_TRIB_SN")
+                .expect("percentual aproximado de tributos")
+                .parse()
+                .expect("percentual decimal"),
+        )
+    };
+    let ibs_cbs = variavel("DFE_TEST_NFSE_CST_IBSCBS").map(|cst| TributacaoIbsCbs {
+        codigo_indicador_operacao: variavel("DFE_TEST_NFSE_CINDOP"),
+        cst,
+        codigo_classificacao_tributaria: variavel("DFE_TEST_NFSE_CCLASSTRIB")
+            .expect("DFE_TEST_NFSE_CCLASSTRIB"),
+        consumo_pessoal: variavel("DFE_TEST_NFSE_INDFINAL").map(|v| v == "1"),
+    });
+    let montar = |numero: u64, descricao: &str, substituicao: Option<Substituicao>| {
+        let builder = NfseBuilder::new()
+            .ambiente(common::HOMOLOGACAO_NFSE)
+            .identificacao(IdentificacaoDps {
+                municipio_emissao: nfse.municipio.clone(),
+                serie: nfse.serie,
+                numero,
+                emitida_em: agora,
+                competencia: agora.date_naive(),
+                versao_aplicativo: "dfe-live".into(),
+            })
+            .prestador(Prestador {
+                documento: if nfse.documento.len() == 11 {
+                    Documento::Cpf(nfse.documento.clone())
+                } else {
+                    Documento::Cnpj(nfse.documento.clone())
+                },
+                inscricao_municipal: nfse.inscricao_municipal.clone(),
+                regime: if nfse.mei {
+                    RegimeTributario::Mei
+                } else {
+                    RegimeTributario::SimplesNacional
+                },
+            })
+            .servico(Servico {
+                municipio_prestacao: nfse.municipio.clone(),
+                codigo_tributacao_nacional: nfse.codigo_tributacao_nacional.clone(),
+                codigo_tributacao_municipal: nfse.codigo_tributacao_municipal.clone(),
+                codigo_nbs: variavel("DFE_TEST_NFSE_NBS"),
+                descricao: descricao.into(),
+                valor: Decimal::new(100, 2),
+            })
+            .tributacao(Tributacao { total });
+        let builder = match &ibs_cbs {
+            Some(i) => builder.ibs_cbs(i.clone()),
+            None => builder,
+        };
+        let builder = match substituicao {
+            Some(s) => builder.substituicao(s),
+            None => builder,
+        };
+        builder.gerar_dps().expect("DPS")
+    };
+    let autorizar = |resultado: Result<ResultadoEmissao, ErroEnvio>| match resultado {
+        Ok(ResultadoEmissao::Autorizada(n)) => n,
+        Ok(ResultadoEmissao::Rejeitada(r)) => panic!(
+            "REJEITADA: {}",
+            r.erros
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" | ")
+        ),
+        Err(e) => panic!("{e}"),
+    };
+
+    let numero = (Utc::now().timestamp() % 900_000_000 + 1) as u64;
+    let original = cliente
+        .assinar(&montar(
+            numero,
+            "Servico de teste dfe (sera substituido)",
+            None,
+        ))
+        .await
+        .expect("assinatura da original");
+    let antiga = autorizar(cliente.transmitir(&original).await);
+    eprintln!("ORIGINAL chave {}", antiga.chave_acesso);
+    guardar_xml(
+        &format!("{}-nfse-original.xml", antiga.chave_acesso),
+        &antiga.xml,
+    );
+
+    let substituta = cliente
+        .assinar(&montar(
+            numero + 1,
+            "Servico de teste dfe (descricao corrigida)",
+            Some(Substituicao {
+                chave_substituida: antiga.chave_acesso.clone(),
+                motivo: MotivoSubstituicao::Outros,
+                descricao: Some("Descricao do servico corrigida no teste".into()),
+            }),
+        ))
+        .await
+        .expect("assinatura da substituta");
+    assert!(substituta
+        .xml()
+        .contains(&format!("<chSubstda>{}</chSubstda>", antiga.chave_acesso)));
+    guardar_xml(
+        &format!("{}-dps-substituta.xml", substituta.id()),
+        substituta.xml(),
+    );
+    let nova = autorizar(cliente.transmitir(&substituta).await);
+    eprintln!("SUBSTITUTA chave {}", nova.chave_acesso);
+    guardar_xml(
+        &format!("{}-nfse-substituta.xml", nova.chave_acesso),
+        &nova.xml,
+    );
+    assert_ne!(nova.chave_acesso, antiga.chave_acesso);
+    assert!(
+        nova.xml.contains(&antiga.chave_acesso),
+        "substituta aponta a antiga"
+    );
+}
