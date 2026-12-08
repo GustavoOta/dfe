@@ -5,6 +5,7 @@ sistema operacional — e por que cada escolha foi feita.
 
 - [Resumo por plataforma](#resumo-por-plataforma)
 - [Os dois usos do certificado](#os-dois-usos-do-certificado)
+- [Aviso de vencimento do A1](#aviso-de-vencimento-do-a1)
 - [Windows — CAPI](#windows--capi)
 - [Linux — OpenSSL do sistema](#linux--openssl-do-sistema)
 - [Provider `legacy` do OpenSSL 3 — o motivo](#provider-legacy-do-openssl-3--o-motivo)
@@ -50,6 +51,42 @@ O mesmo `.pfx` é usado de duas formas independentes:
 
 O certificado **nunca é instalado** no sistema nem guardado em cache: o arquivo é lido a cada
 operação e descartado no fim.
+
+---
+
+## Aviso de vencimento do A1
+
+`CertInfo::from_pfx` lê `valid_to` no formato `AAAA/MM/DD` em UTC. Uma aplicação que já usa
+`chrono` pode calcular a diferença em dias e chamar a função abaixo, por exemplo, ao iniciar
+ou em uma verificação periódica. Passe `30` para avisar com até 30 dias de antecedência.
+
+```rust
+use chrono::{NaiveDate, Utc};
+use dfe::CertInfo;
+
+fn avisar_validade_a1(
+    caminho_pfx: &str,
+    senha: &str,
+    antecedencia: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let info = CertInfo::from_pfx(caminho_pfx, senha)?;
+    let validade = NaiveDate::parse_from_str(&info.valid_to, "%Y/%m/%d")?;
+    let dias = (validade - Utc::now().date_naive()).num_days();
+
+    if dias < 0 {
+        eprintln!("Certificado A1 vencido em {}.", info.valid_to);
+    } else if dias == 0 {
+        eprintln!("A data de vencimento do certificado A1 é hoje (UTC).");
+    } else if dias <= i64::from(antecedencia) {
+        eprintln!("Certificado A1 vence em {dias} dia(s), em {}.", info.valid_to);
+    }
+
+    Ok(())
+}
+```
+
+O cálculo usa datas de calendário. No dia do vencimento, o horário gravado no certificado
+continua valendo para a autenticação. O aplicativo define a frequência e o canal do aviso.
 
 ---
 

@@ -42,7 +42,7 @@ XML signing, schema validation, DANFE and ESC/POS printing against SEFAZ.*
 |---|---|
 | **NF-e (55)** | Emissão (direta ou em duas etapas, com a chave antes do envio), cancelamento, carta de correção, inutilização, consulta de situação, status do serviço |
 | **NFC-e (65)** | Emissão (inclusive contingência off-line), cancelamento, cancelamento por substituição, QR Code |
-| **NFS-e Nacional** | DPS v1.01 de MEI e Simples Nacional, classificação de IBS/CBS, assinatura, envio, consulta, cancelamento e substituição na SEFIN Nacional (*feature* `nfse`); DANFSe v2.0 em PDF (*feature* `danfse`) |
+| **NFS-e Nacional** | DPS de MEI e Simples Nacional, classificação de IBS/CBS, assinatura, envio, consulta e cancelamento direto (*feature* `nfse`). Substituição e DANFSe v2.0 na versão em desenvolvimento |
 | **Ambiente Nacional** | Distribuição de DF-e por NSU ou chave, manifestação do destinatário |
 | **Tributos** | Todos os grupos de ICMS (Simples e regime normal, ST, DIFAL, partilha, monofásico), IPI, PIS/COFINS de qualquer CST, IBS/CBS |
 | **Impressão** | DANFE em PDF (A4 paginado com logotipo opcional, ou 80 mm), cupom da NFC-e e DANFE simplificado em ESC/POS |
@@ -114,13 +114,12 @@ seis DANFEs A4 de exemplo no modelo da Reforma — detalhes em [DANFE](docs/danf
 
 ### NFS-e Nacional
 
-Para usar IBS/CBS na NFS-e com o código publicado neste repositório, habilite a feature `nfse`
-na dependência do GitHub. Fixe a revisão com `rev` ou mantenha o `Cargo.lock` da aplicação para
-reproduzir o build.
+A versão 0.8.4 no crates.io já oferece emissão com IBS/CBS, consulta e cancelamento direto.
+Habilite a feature `nfse` no `Cargo.toml` da aplicação.
 
 ```toml
 [dependencies]
-dfe = { git = "https://github.com/GustavoOta/dfe", branch = "main", features = ["nfse"] }
+dfe = { version = "0.8.4", features = ["nfse"] }
 ```
 
 ```rust
@@ -153,9 +152,14 @@ fn montar_dps(
 }
 ```
 
-Use o `NfseClient` no mesmo ambiente para assinar, transmitir e consultar a DPS.
-O guia detalha os campos do cadastro e o tratamento de retentativas. [Guia de NFS-e](docs/nfse.md)
-· [Fluxo de envio e consulta](API.md#nfs-e-nacional--dfenfse-feature-nfse).
+Reserve o número da DPS na aplicação e guarde o ambiente, o Id e o XML assinado antes de
+transmitir. `DpsGerada::id()` já devolve o Id formatado. Se o envio retornar
+`ErroEnvio::Indeterminado`, consulte o mesmo Id. Se houver uma NFS-e, baixe o XML pela chave.
+Se a SEFIN confirmar ausência (`404/E2404`), o reenvio usa a mesma DPS assinada. Erros de
+consulta mantêm a emissão pendente. [Recuperação após timeout](https://github.com/GustavoOta/dfe/blob/main/API.md#recuperação-após-timeout).
+
+O guia detalha o cadastro, a consulta de convênio e as diferenças entre ambientes.
+[Guia de NFS-e](https://github.com/GustavoOta/dfe/blob/main/docs/nfse.md).
 
 ---
 
@@ -198,13 +202,13 @@ Perfis (inclusive um sem `libxml2`) e o que fica sempre disponível: [Instalaç�
 | Página | Conteúdo |
 |---|---|
 | [Instalação](docs/instalacao.md) | Plataformas, `libxml2`/vcpkg no Windows, perfis de *features* |
-| [Certificado digital e plataformas](docs/certificado-e-plataformas.md) | CAPI × OpenSSL, provider `legacy`, cadeia ICP-Brasil, macOS |
+| [Certificado digital e plataformas](https://github.com/GustavoOta/dfe/blob/main/docs/certificado-e-plataformas.md) | Validade do A1, CAPI × OpenSSL, provider `legacy`, cadeia ICP-Brasil, macOS |
 | [Emissão NF-e / NFC-e](docs/emissao-nfe-nfce.md) | `NFeBuilder`, métodos, totais automáticos |
 | [ICMS, PIS, COFINS](docs/icms-pis-cofins.md) | Grupos de ICMS, PIS/COFINS, IPI, validação de CNPJ/CPF |
 | [Cancelamento](docs/cancelamento.md) | `CancelarBuilder` |
 | [Manifestação do destinatário](docs/manifestacao.md) | Ciência, confirmação, desconhecimento, operação não realizada |
 | [Distribuição de DF-e](docs/distribuicao.md) | Consulta por NSU e chave de acesso |
-| [NFS-e Nacional](docs/nfse.md) | Builder da DPS, IBS/CBS, ambientes, adesão e diagnóstico de acesso |
+| [NFS-e Nacional](https://github.com/GustavoOta/dfe/blob/main/docs/nfse.md) | Builder da DPS, IBS/CBS, recuperação de envios e diagnóstico de acesso |
 | [DANFE](docs/danfe.md) | PDF A4 e 80 mm, modelo da Reforma, amostras |
 | [ESC/POS](docs/escpos.md) | `EscPosBuilder`, `EscPosNFCeBuilder` |
 | [Status do webservice](docs/status-webservice.md) | Disponibilidade por UF e modelo |

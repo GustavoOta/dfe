@@ -1,17 +1,12 @@
 # NFS-e Nacional (feature `nfse`)
 
-Emissão de NFS-e pela **SEFIN Nacional** (Emissor Público Nacional): a crate monta a DPS v1.01,
-assina, confere no XSD oficial, transmite e consulta. Exemplo completo de uso em
-[`API.md`](../API.md#nfs-e-nacional--dfenfse-feature-nfse).
-
-Para consumir a API de IBS/CBS deste repositório, habilite `nfse` na
-[dependência Git](../README.md#nfs-e-nacional) do `Cargo.toml`.
+Para emitir pela **SEFIN Nacional**, habilite `nfse` na dependência `dfe` do `Cargo.toml`.
+A versão 0.8.4 publicada no crates.io monta a DPS com a classificação de IBS/CBS, assina,
+valida no XSD do ambiente, transmite, consulta e cancela a NFS-e. [Início rápido](../README.md#nfs-e-nacional).
 
 Escopo atual: prestador **MEI** ou **Simples Nacional**, serviço nacional **sem retenção** de ISSQN.
-O cancelamento direto pelo prestador usa o evento 101101; a substituição é uma DPS nova com o
-grupo `subst`. O builder aceita a classificação de IBS/CBS para serviços regulares. O DANFSe v2.0
-sai do XML autorizado pela feature `danfse` ([API](../API.md#danfse-pdf--danfsebuilder-feature-danfse)).
-Retenções e regime normal ficam para as próximas entregas.
+Esta revisão em desenvolvimento também inclui a substituição, o DANFSe v2.0 pela feature
+`danfse` e os ajustes de leiaute 1.02 para produção restrita. [Referência da API](../API.md#nfs-e-nacional--dfenfse-feature-nfse).
 
 ### Regras que o builder confere antes de gerar a DPS
 
@@ -24,6 +19,10 @@ Retenções e regime normal ficam para as próximas entregas.
 
 O XSD de produção publicado tem um defeito no padrão da série (`^`/`$` literais); a crate embute
 a versão corrigida dessa única linha — detalhe em `src/nfse/schemas/README.md`.
+
+O Id gerado por `DpsGerada::id()` e `DpsAssinada::id()` já contém o prefixo `DPS`, o código IBGE
+do município emissor, o tipo de inscrição e a inscrição federal com 14 posições (CPF com três
+zeros à esquerda), a série com cinco dígitos e o número com 15 dígitos.
 
 ### Leiaute 1.02 na produção restrita (provisório, 07-12-2026)
 
@@ -65,12 +64,12 @@ o grupo conforme o regime, a competência e a operação. [Cronograma oficial da
    declarada sem IBS/CBS, omita o método. [Exemplo do builder](../README.md#nfs-e-nacional).
 3. Use o mesmo ambiente no `NfseClient`. `assinar()` aplica a assinatura e valida o XML no XSD
    correspondente. Guarde o ID e a DPS assinada antes de `transmitir()`. Se o retorno for
-   indeterminado, consulte esse ID antes de retransmitir. [Fluxo da API](../API.md#nfs-e-nacional--dfenfse-feature-nfse).
+   indeterminado, consulte esse Id antes de retransmitir. [Recuperação após timeout](../API.md#recuperação-após-timeout).
 4. Ao receber a autorização, guarde o XML original da NFS-e devolvido pela SEFIN. Use esse XML
    como fonte do grupo de IBS/CBS e dos totais retornados pelo autorizador.
 
-O cliente atende à DPS v1.01 e seleciona o endpoint pelo ambiente. Em produção usa o
-leiaute v1.01 da NT 004, disponível durante a transição para os endpoints v1.02.
+O cliente seleciona a versão e o endpoint pelo ambiente. Em produção usa o leiaute v1.01 da
+NT 004, disponível durante a transição para os endpoints v1.02.
 [Comunicado oficial sobre a transição da SEFIN](https://www.gov.br/nfse/pt-br/noticias/releases-1-2-e-3-da-nota-tecnica-009-entram-em-producao-em-07-de-dezembro).
 
 A DPS assinada com IBS/CBS foi validada localmente nos XSDs dos dois ambientes.
@@ -81,6 +80,10 @@ variáveis documentadas em [`env.example`](../env.example).
 ---
 
 ## Cancelamento direto
+
+Para cancelar uma NFS-e emitida com IBS/CBS, informe a chave da nota no pedido de evento
+101101. Os campos de IBS/CBS ficam no XML autorizado da nota. Guarde o XML do evento junto
+dele. [Exemplo de cancelamento](../API.md#cancelamento-direto-da-nfs-e).
 
 O `NfseClient` assina o `pedRegEvento` na versão do ambiente (`Ambiente::versao_leiaute`), valida o XSD do ambiente e envia
 `pedidoRegistroEventoXmlGZipB64` em `POST /nfse/{chave}/eventos`. Antes de cada envio consulta
@@ -94,6 +97,8 @@ simulado e o pedido foi validado nos XSDs oficiais com certificado sintético.
 [Manual da API de Eventos](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/prod-res-manual-municipios-emissor-publico-api-snnfse-v1-2-20261123.pdf).
 
 ## Substituição
+
+Disponível no código em desenvolvimento.
 
 `NfseBuilder::substituicao(Substituicao { .. })` escreve o grupo `subst` logo depois de
 `cLocEmi`, nos dois leiautes. A DPS substituta é uma emissão completa, com série e número
@@ -114,7 +119,7 @@ Ficam com a SEFIN, porque dependem da nota antiga ou do município: prazo de sub
 (E0050, exceto motivos 01 e 02), nota já cancelada (E0046), manifestação do tomador (E0070,
 E0072), bloqueios do município (E0066, E0076) e os campos que não podem mudar conforme a opção
 pelo Simples nas duas notas (E0059–E0064: competência, `cTribNac`, local da prestação, tomador,
-valor). Rejeitada a substituta, a nota antiga continua válida.
+valor). A rejeição da nova DPS preserva a situação anterior da nota original.
 
 ## Ambientes
 
@@ -132,11 +137,10 @@ Cliente") vai no TLS e também assina a DPS. Sem certificado, o servidor respond
 
 ---
 
-## Antes de emitir: o município precisa estar no Emissor Nacional — em cada ambiente
+## Diagnóstico do convênio municipal
 
-A adesão do município é **separada por ambiente**. É comum o município emitir em produção e **não**
-estar ativo, ou não usar o Emissor Nacional, na produção restrita. Nesse caso a SEFIN rejeita a DPS
-na restrita e não há contorno pelo sistema.
+A adesão do município é **separada por ambiente**. Um município ativo em produção pode ter outra
+situação na produção restrita. A SEFIN avalia o convênio conforme o regime e a competência.
 
 **Como conferir** (só leitura, com o A1 no TLS) — fica no **ADN**, não na SEFIN:
 
@@ -170,8 +174,7 @@ v1.01-20261124), as regras de convênio do município emissor **não se aplicam 
 | E0039 | município parametrizado para os emissores públicos nacionais | MEI; na planilha da restrita, também ME/EPP com `regApTribSN = 1` e competência ≥ 01/11/2026 |
 | E0041 | MEI emite pelo município do endereço no cadastro CNPJ | — |
 
-Ou seja: **checagem de convênio não deve barrar MEI**. Para os demais regimes, sem adesão do
-município naquele ambiente não há emissão.
+Use a checagem de convênio como diagnóstico e considere as exceções das regras de emissão.
 
 ### Sem município ativo na produção restrita
 
@@ -228,7 +231,8 @@ produção responde com o mesmo certificado.
   "erro": { "codigo": "E2404", "descricao": "Não foi gerada uma NFS-e com o identificador de DPS informado" } }
 ```
 
-O método recebe o Id do XML com prefixo `DPS` e envia só os 42 dígitos na URL. HTTP 404 com
+O método recebe o Id do XML com prefixo `DPS` e envia os 42 dígitos seguintes na URL. A consulta
+de Ids com CNPJ alfanumérico em produção restrita ainda está pendente. HTTP 404 com
 `E2404` confirma `ConsultaDps::NaoEncontrada`. O teste de homologação de 07/12/2026 confirmou
 `E2400` com prefixo e `E2404` sem prefixo para a mesma DPS ausente. A crate interpreta as
 respostas em camelCase ou PascalCase.

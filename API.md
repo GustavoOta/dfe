@@ -677,26 +677,27 @@ let bytes = EscPosDanfeNFeBuilder::new()
 
 ## NFS-e Nacional — `dfe::nfse` (feature `nfse`)
 
-DPS v1.01 de serviço nacional sem retenção de ISSQN, prestador MEI ou Simples Nacional. A
-assinatura segue o Manual Integrado do SN NFS-e (§6.1.4): mesmo perfil da NF-e (RSA-SHA1,
-SHA-1, C14N, enveloped). A DPS assinada é conferida no XSD do ambiente, embutido na crate.
+Para emitir serviços nacionais sem retenção de ISSQN por MEI ou optante do Simples Nacional,
+habilite a feature `nfse`. A versão 0.8.4 do crates.io inclui emissão com IBS/CBS, consultas e
+cancelamento direto. A assinatura segue o perfil XML-DSig da NF-e (RSA-SHA1, SHA-1, C14N,
+enveloped), e a DPS assinada passa pela validação no XSD embutido do ambiente.
+
+Reserve o `nDPS` no armazenamento do aplicativo antes de montar a DPS. Controle a sequência por
+ambiente, município emissor, inscrição federal e série. O builder preenche os zeros à esquerda
+no Id. Use `dps.id()` ou `assinada.id()` para obter o identificador completo.
 
 ```rust
-use dfe::nfse::{
-    Ambiente, ConsultaDps, ErroEnvio, NfseBuilder, NfseClient, ResultadoEmissao,
-    TributacaoIbsCbs,
-};
+use dfe::nfse::{Ambiente, ErroEnvio, NfseBuilder, NfseClient, ResultadoEmissao, TributacaoIbsCbs};
 
 let cliente = NfseClient::builder()
     .ambiente(Ambiente::ProducaoRestrita)   // obrigatório; Producao = https://sefin.nfse.gov.br
     .cert("empresa.pfx", "senha")           // A1 do prestador, lido a cada operação
     .build()?;
 
-let dps = NfseBuilder::new()
+let builder = NfseBuilder::new()
     .ambiente(Ambiente::ProducaoRestrita)
     .identificacao(identificacao)           // série, número, dhEmi, competência, cLocEmi
     .prestador(prestador)
-    .tomador(tomador)                       // opcional
     .servico(servico)                       // inclua Servico::codigo_nbs
     .tributacao(tributacao)
     .ibs_cbs(TributacaoIbsCbs {
@@ -704,50 +705,94 @@ let dps = NfseBuilder::new()
         cst,                                // String · CST
         codigo_classificacao_tributaria,    // String · cClassTrib
         consumo_pessoal,                    // Option<bool> · indFinal
-    })
-    .gerar_dps()?;
+    });
+let builder = match tomador {
+    Some(tomador) => builder.tomador(tomador),
+    None => builder,
+};
+let dps = builder.gerar_dps()?;
 
 let assinada = cliente.assinar(&dps).await?;
-// Persistir assinada.id() e assinada.xml() ANTES do envio.
+// Grave o ambiente, assinada.id() e assinada.xml() junto à operação antes do POST.
 
 match cliente.transmitir(&assinada).await {
-    Ok(ResultadoEmissao::Autorizada(n)) => { n.chave_acesso; n.xml; n.alertas; }
-    Ok(ResultadoEmissao::Rejeitada(r))  => { r.erros; }   // Mensagem { codigo, descricao, complemento }
-    Err(ErroEnvio::Local(e))            => { /* não chegou à SEFIN: pode reenviar */ }
-    Err(ErroEnvio::Indeterminado { id_dps, .. }) => {
-        // Pode ter sido processada. Consultar antes de qualquer reenvio:
-        match cliente.consultar_dps(&id_dps).await? {
-            ConsultaDps::Encontrada { chave_acesso } => { cliente.consultar_nfse(&chave_acesso).await?; }
-            ConsultaDps::NaoEncontrada => { /* reenviar o MESMO XML: DpsAssinada::from_xml */ }
-        }
+    Ok(ResultadoEmissao::Autorizada(nota)) => {
+        // Grave nota.chave_acesso, nota.xml e nota.alertas.
+    }
+    Ok(ResultadoEmissao::Rejeitada(rejeicao)) => {
+        // Registre rejeicao.erros. Em caso de duplicidade (E0014), consulte a DPS gravada.
+    }
+    Err(ErroEnvio::Local(erro)) => {
+        // Registre a falha local. Após corrigi-la, a DPS pode ser enviada.
+    }
+    Err(ErroEnvio::Indeterminado { id_dps, motivo, .. }) => {
+        // Mantenha a operação pendente de consulta pelo id_dps e registre o motivo.
     }
 }
 ```
 
-- **Retomar depois de reiniciar:** `DpsAssinada::from_xml(&xml_guardado)` confere estrutura, XSD
-  e se o `DigestValue` ainda corresponde ao `<infDPS>` (XML alterado é recusado).
 - **Ambiente travado:** assinar ou transmitir DPS de um ambiente num cliente de outro é
   `DfeError::Validacao`, sem envio.
-- **`consultar_dps`** só devolve a chave a um ator da nota (prestador, tomador, intermediário).
-  O método recebe o Id do XML com prefixo `DPS`. A URL usa os 42 dígitos, e `NaoEncontrada`
-  exige a resposta HTTP 404 com código `E2404`.
 - **Texto:** quebra de linha sai como LF; `&`, `<` e `>` viram entidade e aspas vão literais
   (forma canônica do C14N, sem a qual o digest diverge — rejeição E0714).
 - **IBS/CBS da NFS-e.** Chame `NfseBuilder::ibs_cbs` quando a operação exigir a declaração.
   A classificação vem do cadastro fiscal do consumidor da biblioteca. Guarde os códigos como
   texto para preservar zeros à esquerda. `gerar_dps()` confere formato e coerência entre CST e
   classificação, e `assinar()` valida o XML contra o XSD do ambiente. Veja os campos e as
-  diferenças entre os leiautes no [guia de IBS/CBS da NFS-e](docs/nfse.md#ibscbs-na-dps).
+  diferenças entre os leiautes no [guia de IBS/CBS da NFS-e](https://github.com/GustavoOta/dfe/blob/main/docs/nfse.md#ibscbs-na-dps).
 - **Pendentes:** retenções.
 - **Ambientes, convênio do município e problemas conhecidos** (adesão separada por ambiente,
-  exceção do MEI, 403 da produção restrita): [`docs/nfse.md`](docs/nfse.md).
+  exceção do MEI, 403 da produção restrita) estão no [guia da NFS-e Nacional](https://github.com/GustavoOta/dfe/blob/main/docs/nfse.md).
+
+### Recuperação após timeout
+
+Timeout, falha de rede após o envio, HTTP 5xx ou resposta ilegível podem deixar o resultado
+indeterminado. Retome a operação com a DPS assinada que foi gravada antes do envio. Consulte o
+Id completo (com prefixo `DPS`) no mesmo ambiente e com o A1 de um ator da nota. A SEFIN só
+devolve a chave ao prestador, tomador ou intermediário.
+
+O exemplo reabre o XML gravado, confere estrutura, XSD e o digest de `infDPS`, e consulta sem
+transmitir a DPS.
+
+```rust
+use dfe::nfse::{ConsultaDps, DpsAssinada, NfseClient, NfseConsultada};
+use dfe::DfeError;
+
+async fn consultar_pendencia(
+    cliente: &NfseClient,
+    xml_guardado: &str,
+) -> Result<Option<NfseConsultada>, DfeError> {
+    let dps = DpsAssinada::from_xml(xml_guardado)?;
+    if cliente.ambiente() != dps.ambiente() {
+        return Err(DfeError::Validacao("Use o ambiente da DPS gravada".into()));
+    }
+
+    match cliente.consultar_dps(dps.id()).await? {
+        ConsultaDps::Encontrada { chave_acesso } => {
+            cliente.consultar_nfse(&chave_acesso).await.map(Some)
+        }
+        ConsultaDps::NaoEncontrada => Ok(None),
+    }
+}
+```
+
+- `Ok(Some(nota))` recupera a chave e o XML autorizado. Confira o vínculo com a operação gravada
+  e persista a nota.
+- `Ok(None)` corresponde ao HTTP 404 com código `E2404` e indica ausência naquele momento. Se
+  for retentar, transmita o mesmo XML reaberto com `DpsAssinada::from_xml`, preservando o número e
+  o Id.
+- `Err(erro)` mantém a pendência. Registre a falha e retome a consulta depois.
+
+Se o POST devolver uma rejeição por duplicidade (`E0014`), consulte novamente o mesmo Id e
+confira a DPS da nota recuperada.
 
 ### Cancelamento direto da NFS-e
 
-Crie um [pedido 101101](docs/nfse.md#cancelamento-direto) com o ambiente e a chave da nota
-autorizada, o CPF ou CNPJ do autor, a data com fuso, a versão do aplicativo, o motivo e a
-justificativa de 15 a 255 caracteres. No exemplo, o cliente já está configurado para o ambiente
-da nota e para o certificado do autor.
+Para cancelar uma NFS-e autorizada com IBS/CBS, use a chave dessa nota no pedido 101101. A
+classificação do IBS/CBS permanece no XML da NFS-e. O pedido contém a chave, o autor, a data com
+fuso, a versão do aplicativo, o motivo e a justificativa de 15 a 255 caracteres. Configure o
+cliente para o ambiente da nota e para o certificado do autor.
+[Guia de cancelamento direto](https://github.com/GustavoOta/dfe/blob/main/docs/nfse.md#cancelamento-direto).
 
 ```rust
 use dfe::nfse::{
@@ -756,7 +801,7 @@ use dfe::nfse::{
 
 let pedido = PedidoCancelamento {
     ambiente: ambiente_da_nota,
-    chave_acesso: nfse.chave_acesso.clone(),
+    chave_acesso: nota_com_ibs_cbs.chave_acesso.clone(),
     autor,
     data_hora,
     versao_aplicativo: "erp".into(),
@@ -787,35 +832,60 @@ devolvido diretamente. A ausência confirmada libera o envio dos mesmos bytes.
 
 ### Substituição da NFS-e
 
-A substituição é uma **emissão nova** com o grupo `subst` apontando a nota antiga. A DPS
-substituta tem série e número próprios e segue o mesmo caminho da emissão: `assinar`,
-`transmitir` e, se indeterminada, `consultar_dps`. Ao autorizar a substituta, a SEFIN registra
-sozinha o evento 105102 (cancelamento por substituição) na nota antiga: não há evento a enviar.
-Use quando o prazo de cancelamento do município passou ou quando a nota precisa ser corrigida
-([regras](docs/nfse.md#substituição)).
+O exemplo exige uma revisão de desenvolvimento do repositório que inclua
+`NfseBuilder::substituicao`. O pacote 0.8.4 do crates.io oferece o cancelamento direto da NFS-e.
+
+A substituição é uma **emissão nova** com o grupo `subst` apontando a nota antiga. Reserve a
+numeração da nova DPS e monte os dados corrigidos. Informe a classificação de IBS/CBS da nova
+DPS quando exigida, incluindo o NBS do serviço. Ao autorizar a substituta, a SEFIN registra
+automaticamente o evento 105102 (cancelamento por substituição) na nota antiga.
+[Regras da substituição](https://github.com/GustavoOta/dfe/blob/main/docs/nfse.md#substituição).
 
 ```rust
-use dfe::nfse::{MotivoSubstituicao, Substituicao};
+use dfe::nfse::{ErroEnvio, MotivoSubstituicao, NfseBuilder, ResultadoEmissao, Substituicao};
 
-let dps = NfseBuilder::new()
-    // ... os mesmos dados de uma emissão, já corrigidos, com série/número novos ...
+let builder = NfseBuilder::new()
+    .ambiente(cliente.ambiente())
+    .identificacao(identificacao_substituta)
+    .prestador(prestador)
+    .servico(servico_corrigido)
+    .tributacao(tributacao_corrigida)
     .substituicao(Substituicao {
-        chave_substituida: nota_antiga.chave_acesso.clone(), // 50 posições
-        motivo: MotivoSubstituicao::Outros,                    // cMotivo 01–05 ou 99
-        descricao: Some("Valor do serviço digitado errado".into()), // 15–255; obrigatória no 99
-    })
-    .gerar_dps()?;
+        chave_substituida: nota_antiga.chave_acesso.clone(),
+        motivo: MotivoSubstituicao::Outros,
+        descricao: Some("Valor do serviço digitado errado".into()),
+    });
+let builder = match tomador {
+    Some(tomador) => builder.tomador(tomador),
+    None => builder,
+};
+let builder = match classificacao_ibscbs {
+    Some(classificacao) => builder.ibs_cbs(classificacao),
+    None => builder,
+};
+let dps = builder.gerar_dps()?;
 let assinada = cliente.assinar(&dps).await?;
+// Grave o ambiente, assinada.id(), assinada.xml() e a chave da nota antiga antes do POST.
+
 match cliente.transmitir(&assinada).await {
     Ok(ResultadoEmissao::Autorizada(nova)) => {
         // Grave a nova nota e marque a antiga como substituída por nova.chave_acesso.
     }
     Ok(ResultadoEmissao::Rejeitada(r)) => {
-        // A antiga continua válida. Ex.: E0050 (fora do prazo do município), E0046 (já cancelada).
+        // Registre r.erros e preserve o estado conhecido da nota antiga.
+        // E0046 indica que ela já estava cancelada.
     }
-    Err(e) => { /* mesmo tratamento da emissão: consultar a DPS antes de reenviar */ }
+    Err(ErroEnvio::Indeterminado { id_dps, .. }) => {
+        // Mantenha a substituição pendente e consulte pelo id_dps da nova DPS.
+    }
+    Err(ErroEnvio::Local(erro)) => {
+        // Registre a falha local e preserve a DPS já assinada.
+    }
 }
 ```
+
+Se o envio ficar indeterminado, siga a [recuperação após timeout](#recuperação-após-timeout)
+com o XML da substituta. Atualize o vínculo entre as notas depois de confirmar a autorização.
 
 ## DANFSe (PDF) — `DanfseBuilder` (feature `danfse`)
 
