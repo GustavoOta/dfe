@@ -99,6 +99,7 @@ pub mod arredondamento;
 pub mod autorizacao;
 pub mod cancelar;
 pub mod carta_correcao;
+mod certificado;
 pub mod consulta_situacao;
 #[cfg(feature = "danfe")]
 pub mod danfe;
@@ -133,6 +134,7 @@ pub use autorizacao::{cstat_autorizado, cstat_autorizado_str, CSTAT_AUTORIZADO};
 #[cfg(feature = "emissao")]
 pub use emissao::Alerta as AlertaAutorizacao;
 pub use cancelar::CancelarBuilder;
+pub use certificado::{SituacaoVencimento, VencimentoCertificado, VencimentoCertificadoBuilder};
 pub use consulta_situacao::ConsultaSituacaoBuilder;
 #[cfg(feature = "danfe")]
 pub use danfe::DanfeBuilder;

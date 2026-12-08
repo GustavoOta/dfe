@@ -56,37 +56,46 @@ operação e descartado no fim.
 
 ## Aviso de vencimento do A1
 
-`CertInfo::from_pfx` lê `valid_to` no formato `AAAA/MM/DD` em UTC. Uma aplicação que já usa
-`chrono` pode calcular a diferença em dias e chamar a função abaixo, por exemplo, ao iniciar
-ou em uma verificação periódica. Passe `30` para avisar com até 30 dias de antecedência.
+`VencimentoCertificadoBuilder` lê o PFX e devolve a data de vencimento, os dias restantes e a
+situação já calculados. O aviso começa 30 dias antes por padrão. Use `.dias_aviso(n)` para
+definir outra antecedência.
 
 ```rust
-use chrono::{NaiveDate, Utc};
-use dfe::CertInfo;
+use dfe::{DfeError, SituacaoVencimento, VencimentoCertificadoBuilder};
 
 fn avisar_validade_a1(
     caminho_pfx: &str,
     senha: &str,
     antecedencia: u32,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let info = CertInfo::from_pfx(caminho_pfx, senha)?;
-    let validade = NaiveDate::parse_from_str(&info.valid_to, "%Y/%m/%d")?;
-    let dias = (validade - Utc::now().date_naive()).num_days();
+) -> Result<(), DfeError> {
+    let vencimento = VencimentoCertificadoBuilder::new()
+        .cert(caminho_pfx, senha)
+        .dias_aviso(antecedencia)
+        .build()?;
 
-    if dias < 0 {
-        eprintln!("Certificado A1 vencido em {}.", info.valid_to);
-    } else if dias == 0 {
-        eprintln!("A data de vencimento do certificado A1 é hoje (UTC).");
-    } else if dias <= i64::from(antecedencia) {
-        eprintln!("Certificado A1 vence em {dias} dia(s), em {}.", info.valid_to);
+    match vencimento.situacao {
+        SituacaoVencimento::Vencido => {
+            eprintln!("Certificado A1 vencido desde {}.", vencimento.data_vencimento);
+        }
+        SituacaoVencimento::VenceHoje => {
+            eprintln!("A data de vencimento do certificado A1 é hoje (UTC).");
+        }
+        SituacaoVencimento::AVencer => {
+            eprintln!(
+                "Certificado A1 vence em {} dia(s), em {}.",
+                vencimento.dias_restantes, vencimento.data_vencimento,
+            );
+        }
+        SituacaoVencimento::NoPrazo => {}
     }
 
     Ok(())
 }
 ```
 
-O cálculo usa datas de calendário. No dia do vencimento, o horário gravado no certificado
-continua valendo para a autenticação. O aplicativo define a frequência e o canal do aviso.
+O cálculo usa datas de calendário em UTC. No dia do vencimento, o horário gravado no
+certificado continua valendo para a autenticação. O aplicativo define a frequência e o canal
+do aviso. `CertInfo::from_pfx` continua disponível para consultar os metadados do certificado.
 
 ---
 

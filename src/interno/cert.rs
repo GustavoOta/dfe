@@ -3,6 +3,7 @@ use crate::error::{DfeError, Result};
 use sha1::{Digest, Sha1};
 use std::fs::File;
 use std::io::Read;
+use std::path::Path;
 
 pub struct Cert {
     pub identity: reqwest::Identity,
@@ -97,6 +98,10 @@ impl CertInfo {
     /// manualmente — justamente o cenário de um PDV recém-instalado. O caminho
     /// persistido funciona sem o cert instalado e não deixa keyset órfão em disco.
     pub fn from_pfx(path: &str, password: &str) -> Result<CertInfo> {
+        Self::from_pfx_path(Path::new(path), password)
+    }
+
+    pub(crate) fn from_pfx_path(path: &Path, password: &str) -> Result<CertInfo> {
         let mut buf = Vec::new();
         let mut pfx = File::open(path)?;
         pfx.read_to_end(&mut buf)?;
