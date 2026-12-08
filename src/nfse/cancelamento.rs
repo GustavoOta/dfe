@@ -81,7 +81,7 @@ impl PedidoCancelamentoAssinado {
         xsd::validar_pedido_evento(ambiente, xml)?;
 
         let inf = xml
-            .strip_prefix(&abertura_pedido())
+            .strip_prefix(&abertura_pedido(ambiente))
             .ok_or_else(assinatura_invalida)?;
         let (inf, _) = inf
             .split_once("</infPedReg>")
@@ -188,7 +188,10 @@ pub(super) async fn assinar(
         })?;
     let inf = String::from_utf8(xml.into_inner()).map_err(|e| DfeError::Xml(e.to_string()))?;
     let assinatura = assinar_referencia(&canonico(&inf), &id, cert_path, cert_pass).await?;
-    let xml = format!("{}{inf}{assinatura}</pedRegEvento>", abertura_pedido());
+    let xml = format!(
+        "{}{inf}{assinatura}</pedRegEvento>",
+        abertura_pedido(pedido.ambiente)
+    );
     xsd::validar_pedido_evento(pedido.ambiente, &xml)?;
     Ok(PedidoCancelamentoAssinado {
         ambiente: pedido.ambiente,
@@ -305,8 +308,11 @@ pub(super) fn validar_chave(chave: &str) -> Result<()> {
     Ok(())
 }
 
-fn abertura_pedido() -> String {
-    format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><pedRegEvento xmlns=\"{NS_NFSE}\" versao=\"1.01\">")
+fn abertura_pedido(ambiente: Ambiente) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><pedRegEvento xmlns=\"{NS_NFSE}\" versao=\"{}\">",
+        ambiente.versao_leiaute()
+    )
 }
 
 fn id_pedido(chave: &str) -> String {

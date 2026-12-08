@@ -26,3 +26,37 @@ de uma tabulação final de linha.
 
 Travado por `nfse::xsd::tests::xsd_de_producao_tem_a_serie_sem_ancoras_literais`. Pacote novo
 de produção: conferir se a SEFIN corrigiu o padrão antes de reaplicar a correção.
+
+## Provisório: leiaute 1.02 na produção restrita (07-12-2026)
+
+Em 07-12-2026 a produção restrita (`SefinNacional_1.8.0`) passou a recusar toda DPS e todo
+pedido de evento com `versao` 1.00 ou 1.01: `E1235 … TVerNFSe - The Pattern constraint
+failed`. Com o mesmo conteúdo e `versao="1.02"`, autorizou a DPS e registrou o cancelamento.
+As notas autorizadas trazem o **código numérico da chave (posições 41–49) com letras**, por
+exemplo `…2612` + `00900FZOM` + DV. O DV continua sendo o módulo 11 sobre ASCII − 48.
+
+O pacote oficial 1.02 (NT 009, releases 1–3) ainda não foi publicado. O
+[comunicado](https://www.gov.br/nfse/pt-br/noticias/releases-1-2-e-3-da-nota-tecnica-009-entram-em-producao-em-07-de-dezembro)
+anuncia layouts e schemas 1.02 em endpoints novos a partir de 08-12-2026, em paralelo aos
+endpoints 1.01 de produção. Até sair, `rest/tiposSimples_v1.01.xsd` tem seis padrões
+alterados à mão:
+
+| Tipo | Original | Alterado |
+|---|---|---|
+| `TVerNFSe` | `1\.00\|1\.01` | `1\.00\|1\.01\|1\.02` |
+| `TSIdNFSe` | `NFS[0-9]{9}[0-9A-Z]{14}[0-9]{27}` | `…[0-9]{17}[0-9A-Z]{9}[0-9]` |
+| `TSChaveNFSe` | `[0-9]{6}([0-9A-Z]{14})[0-9]{30}` | `…[0-9]{20}[0-9A-Z]{9}[0-9]` |
+| Id do pedido (`PRE`) | `…[0-9]{33}` | `…[0-9]{17}[0-9A-Z]{9}[0-9]{7}` |
+| `TSIdEvento` (`EVT`) | `…[0-9]{36}` | `…[0-9]{17}[0-9A-Z]{9}[0-9]{10}` |
+| `TSIdNumEvento` | `…[0-9]{33}` | `…[0-9]{17}[0-9A-Z]{9}[0-9]{7}` |
+
+| Arquivo (LF) | SHA-256 |
+|---|---|
+| `rest/tiposSimples_v1.01.xsd` do pacote 20261124 | `1b3bb0aa7600540fba4ec21fae0d30fd9468fe12dd85670f859b68da8fd85d50` |
+| `rest/tiposSimples_v1.01.xsd` alterado | `e388c28d9962bc0baf81992e67519d20fca3b9cc26251f021805c578a22e584a` |
+
+A versão escrita sai de `Ambiente::versao_leiaute()`: produção **1.01**, produção restrita
+**1.02**. Os testes `xsd_da_producao_restrita_aceita_a_versao_1_02_e_o_codigo_alfanumerico` e
+`versao_do_leiaute_por_ambiente` travam essa escolha. **Quando o pacote 1.02 sair:** trocar a
+pasta `rest` pelo pacote oficial e conferir se mudou mais do que versão e chave. Também é
+preciso decidir quando produção passa para os endpoints 1.02.

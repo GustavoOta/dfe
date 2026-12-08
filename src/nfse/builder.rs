@@ -14,6 +14,19 @@ pub enum Ambiente {
 }
 
 impl Ambiente {
+    /// Versão do leiaute escrita na raiz da DPS e do pedido de evento (`versao`).
+    ///
+    /// Produção segue no leiaute publicado, **1.01**. A produção restrita (SEFIN Nacional 1.8.0)
+    /// passou a recusar `1.00` e `1.01` com E1235 em 07-12-2026 e só aceita **1.02**, com o mesmo
+    /// conteúdo, antes de publicar pacote XSD novo. As alterações locais do XSD da produção
+    /// restrita estão em `schemas/README.md`.
+    pub fn versao_leiaute(self) -> &'static str {
+        match self {
+            Self::Producao => "1.01",
+            Self::ProducaoRestrita => "1.02",
+        }
+    }
+
     pub(super) fn codigo(self) -> u8 {
         match self {
             Self::Producao => 1,
@@ -315,7 +328,7 @@ impl NfseBuilder {
             Documento::Cnpj(cnpj) => (2, cnpj.clone()),
         };
         if let Some(subst) = &self.substituicao {
-            subst.validar(&ident.municipio_emissao, tipo, &inscricao)?;
+            subst.validar(ambiente, &ident.municipio_emissao, tipo, &inscricao)?;
         }
         let id = format!(
             "DPS{}{tipo}{inscricao}{:05}{:015}",
@@ -325,7 +338,7 @@ impl NfseBuilder {
         xml.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
         xml.create_element("DPS")
             .with_attribute(("xmlns", "http://www.sped.fazenda.gov.br/nfse"))
-            .with_attribute(("versao", "1.01"))
+            .with_attribute(("versao", ambiente.versao_leiaute()))
             .write_inner_content(|xml| {
                 xml.create_element("infDPS")
                     .with_attribute(("Id", id.as_str()))
@@ -377,8 +390,15 @@ impl Substituicao {
     /// Confere a chave como a regra E0042: dígito verificador e, nas posições do município
     /// (1–7), do tipo de inscrição (9) e da inscrição (10–23), os mesmos valores do Id da DPS.
     /// A inscrição já foi validada para o ambiente, então as letras do CNPJ alfanumérico só
-    /// passam em produção restrita.
-    fn validar(&self, municipio: &str, tipo: u8, inscricao: &str) -> Result<()> {
+    /// passam em produção restrita. O código numérico (posições 41–49) também aceita letras só
+    /// em produção restrita: a SEFIN 1.8.0 de lá passou a gerá-lo alfanumérico (leiaute 1.02).
+    fn validar(
+        &self,
+        ambiente: Ambiente,
+        municipio: &str,
+        tipo: u8,
+        inscricao: &str,
+    ) -> Result<()> {
         let chave = self.chave_substituida.as_str();
         let numerico = |faixa: std::ops::Range<usize>| {
             chave
@@ -389,7 +409,19 @@ impl Substituicao {
             crate::interno::chave_acesso::ChaveAcesso::gerar_dv(&chave[..49])
                 .is_ok_and(|dv| chave[49..] == dv.to_string())
         };
-        if chave.len() != 50 || !chave.is_ascii() || !numerico(7..9) || !numerico(23..50) {
+        let codigo = chave.get(40..49).is_some_and(|s| {
+            s.bytes().all(|c| {
+                c.is_ascii_digit()
+                    || (ambiente == Ambiente::ProducaoRestrita && c.is_ascii_uppercase())
+            })
+        });
+        if chave.len() != 50
+            || !chave.is_ascii()
+            || !numerico(7..9)
+            || !numerico(23..40)
+            || !codigo
+            || !numerico(49..50)
+        {
             return Err(invalido("chSubstda"));
         }
         if &chave[..7] != municipio

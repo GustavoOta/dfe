@@ -259,6 +259,96 @@ async fn substituicao_aceita_cnpj_alfanumerico_em_producao_restrita() {
     assert_eq!(tag(&xml, "chSubstda"), chave);
 }
 
+/// Chave sintética no formato da SEFIN 1.8.0 da produção restrita: código numérico com letras,
+/// DV pelo módulo 11 (ASCII − 48), o mesmo algoritmo do CNPJ alfanumérico.
+fn chave_codigo_alfanumerico() -> String {
+    let sem_dv = "3529906221234567800019500000000000012612000ABCDEF";
+    let dv = crate::interno::chave_acesso::ChaveAcesso::gerar_dv(sem_dv).unwrap();
+    format!("{sem_dv}{dv}")
+}
+
+#[test]
+fn versao_do_leiaute_por_ambiente() {
+    assert_eq!(Ambiente::Producao.versao_leiaute(), "1.01");
+    assert_eq!(Ambiente::ProducaoRestrita.versao_leiaute(), "1.02");
+    for ambiente in [Ambiente::Producao, Ambiente::ProducaoRestrita] {
+        let raiz = format!(
+            "<DPS xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"{}\">",
+            ambiente.versao_leiaute()
+        );
+        assert!(
+            dps(ambiente, "Suporte técnico").xml().contains(&raiz),
+            "{ambiente:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn substituicao_de_chave_com_codigo_alfanumerico_so_em_producao_restrita() {
+    let chave = chave_codigo_alfanumerico();
+    let com = || Substituicao {
+        chave_substituida: chave.clone(),
+        ..substituicao(MotivoSubstituicao::RejeicaoPeloTomador, None)
+    };
+    let gerada = montar_dps(Ambiente::ProducaoRestrita, "Suporte técnico")
+        .substituicao(com())
+        .gerar_dps()
+        .unwrap();
+    let (c, _) = cliente(Ambiente::ProducaoRestrita, vec![]);
+    let xml = c.assinar(&gerada).await.unwrap().xml().to_string();
+    assert_eq!(tag(&xml, "chSubstda"), chave);
+    assert!(erro_substituicao(Ambiente::Producao, com()).contains("chSubstda"));
+    // DV continua conferido com letras no código.
+    let mut errada = chave.clone();
+    errada.replace_range(49..50, if chave.ends_with('0') { "1" } else { "0" });
+    assert!(erro_substituicao(
+        Ambiente::ProducaoRestrita,
+        Substituicao {
+            chave_substituida: errada,
+            ..com()
+        }
+    )
+    .contains("dígito verificador"));
+}
+
+#[tokio::test]
+async fn cancelamento_de_chave_com_codigo_alfanumerico_assina_na_versao_do_ambiente() {
+    let chave = chave_codigo_alfanumerico();
+    let (c, _) = cliente(Ambiente::ProducaoRestrita, vec![]);
+    let pedido = PedidoCancelamento {
+        chave_acesso: chave.clone(),
+        ..pedido_cancelamento()
+    };
+    let assinado = c.assinar_cancelamento(&pedido).await.unwrap();
+    assert!(assinado
+        .xml()
+        .contains("<pedRegEvento xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.02\">"));
+    assert_eq!(assinado.id(), format!("PRE{chave}101101"));
+    let reaberto = PedidoCancelamentoAssinado::from_xml(assinado.xml()).unwrap();
+    assert_eq!(reaberto.chave_acesso(), chave);
+
+    // Produção: leiaute 1.01, que não conhece a chave alfanumérica no código.
+    let (c, _) = cliente(Ambiente::Producao, vec![]);
+    let producao = c
+        .assinar_cancelamento(&PedidoCancelamento {
+            ambiente: Ambiente::Producao,
+            ..pedido.clone()
+        })
+        .await;
+    assert!(
+        matches!(producao, Err(DfeError::Validacao(_))),
+        "{producao:?}"
+    );
+    let numerica = c
+        .assinar_cancelamento(&PedidoCancelamento {
+            ambiente: Ambiente::Producao,
+            ..pedido_cancelamento()
+        })
+        .await
+        .unwrap();
+    assert!(numerica.xml().contains("versao=\"1.01\">"));
+}
+
 #[test]
 fn substituicao_recusa_chave_de_outro_emitente_ou_com_dv_errado() {
     let trocar = |pos: usize, c: char| {
@@ -1042,6 +1132,65 @@ async fn cancelamento_recusa_justificativa_chave_e_ambiente_invalidos_sem_rede()
         Err(ErroEnvioCancelamento::Local(DfeError::Validacao(_)))
     ));
     assert!(falso.pedidos.lock().unwrap().is_empty());
+}
+
+/// Consulta do evento no formato da SEFIN 1.8.0 (produção restrita, 07-12-2026): lista
+/// `eventos`, com `arquivoXml` = Base64 do texto Base64 do GZip.
+#[tokio::test]
+async fn consulta_do_cancelamento_le_a_lista_de_eventos_da_sefin_1_8() {
+    use base64::Engine;
+    let (assinante, _) = cliente(Ambiente::ProducaoRestrita, vec![]);
+    let pedido = assinante
+        .assinar_cancelamento(&pedido_cancelamento())
+        .await
+        .unwrap();
+    let (xml, _) = evento_simulado(&pedido).await;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let lista = |arquivo: String, tipo: serde_json::Value| {
+        serde_json::json!({
+            "dataHoraProcessamento": "2026-12-07T22:08:35-03:00",
+            "eventos": [{
+                "arquivoXml": arquivo,
+                "chaveAcesso": chave(),
+                "dataHoraRecebimento": "2026-12-07T22:08:14.76",
+                "numeroPedidoRegistroEvento": 1,
+                "tipoEvento": tipo,
+            }],
+            "tipoAmbiente": 2,
+            "versaoAplicativo": "SefinNacional_1.8.0",
+        })
+        .to_string()
+    };
+    let duas_camadas = b64.encode(compactar(&xml).unwrap());
+    let (c, _) = cliente(
+        Ambiente::ProducaoRestrita,
+        vec![
+            http(200, &lista(duas_camadas, serde_json::json!(101101))),
+            http(
+                200,
+                &lista(compactar(&xml).unwrap(), serde_json::json!("e101101")),
+            ),
+            http(200, &lista(b64.encode(&xml), serde_json::json!(101101))),
+            http(
+                200,
+                &lista(
+                    b64.encode(compactar(&xml).unwrap()),
+                    serde_json::json!(105102),
+                ),
+            ),
+        ],
+    );
+    for formato in ["duas camadas", "uma camada", "sem compactação"] {
+        let evento = c
+            .consultar_cancelamento(&chave())
+            .await
+            .unwrap_or_else(|e| panic!("{formato}: {e}"))
+            .unwrap_or_else(|| panic!("{formato}: sem evento"));
+        assert_eq!(evento.xml, xml, "{formato}");
+        assert_eq!(evento.id, format!("EVT{}101101001", chave()));
+    }
+    // Lista sem o 101101 não é cancelamento: resposta inesperada, não "ausente".
+    assert!(c.consultar_cancelamento(&chave()).await.is_err());
 }
 
 #[tokio::test]

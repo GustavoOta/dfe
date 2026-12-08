@@ -6,6 +6,15 @@ Fases do refactor de arquitetura em `planning/ARQUITETURA_REFACTOR.md`.
 ## [Unreleased]
 
 ### Fixed
+- **NFS-e Nacional — produção restrita na SEFIN 1.8.0 (07-12-2026):**
+  - A crate escreve `versao="1.02"` na DPS e no `pedRegEvento` da produção restrita. Produção
+    segue em 1.01 (`Ambiente::versao_leiaute`).
+  - Aceita a chave com letras no código numérico. O DV continua conferido na substituição;
+    em produção continua só numérico.
+  - Lê a lista `eventos[].arquivoXml` da consulta do cancelamento.
+  - XSD da produção restrita alterado de forma provisória até o pacote 1.02 oficial
+    (`src/nfse/schemas/README.md`).
+  - Emissão, substituição e cancelamento confirmados na produção restrita com notas de R$ 1,00.
 - **NFS-e Nacional:** leiaute de homologação de 24/11/2026 com `indDest` no grupo `infDPS`.
   A consulta SEFIN remove o prefixo XML `DPS` na URL e exige `E2404` para confirmar ausência.
   O cliente deixa de seguir redirecionamentos. Emissão e consultas confirmadas em homologação

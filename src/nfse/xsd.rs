@@ -33,7 +33,8 @@ static PRODUCAO: &Pacote = &[
     ),
 ];
 
-/// Produção restrita v1.01-20261124, sem alteração.
+/// Produção restrita v1.01-20261124, com a versão 1.02 e a chave com código alfanumérico
+/// (SEFIN 1.8.0, 07-12-2026). Ver `schemas/README.md`.
 static PRODUCAO_RESTRITA: &Pacote = &[
     (
         "DPS_v1.01.xsd",
@@ -78,7 +79,7 @@ fn pasta(ambiente: Ambiente) -> Result<&'static Path> {
         Ambiente::ProducaoRestrita => (
             &PASTA_RESTRITA,
             PRODUCAO_RESTRITA,
-            "dfe_schemas_nfse_v1.01_20261124",
+            "dfe_schemas_nfse_v1.01_20261124_v102",
         ),
     };
     celula
@@ -146,5 +147,24 @@ mod tests {
         let simples = String::from_utf8_lossy(PRODUCAO[2].1);
         assert!(simples.contains(r#"<xs:pattern value="0{0,4}\d{1,5}"/>"#));
         assert!(!simples.contains(r"^0{0,4}"));
+    }
+
+    /// Trava as alterações documentadas da produção restrita (SEFIN 1.8.0, 07-12-2026):
+    /// versão 1.02 e código numérico alfanumérico na chave, no Id da NFS-e e nos Ids de evento.
+    #[test]
+    fn xsd_da_producao_restrita_aceita_a_versao_1_02_e_o_codigo_alfanumerico() {
+        let simples = String::from_utf8_lossy(PRODUCAO_RESTRITA[2].1);
+        for padrao in [
+            r#"<xs:pattern value="1\.00|1\.01|1\.02"/>"#,
+            r#"<xs:pattern value="NFS[0-9]{9}[0-9A-Z]{14}[0-9]{17}[0-9A-Z]{9}[0-9]"/>"#,
+            r#"<xs:pattern value="[0-9]{6}([0-9A-Z]{14})[0-9]{20}[0-9A-Z]{9}[0-9]"/>"#,
+            r#"<xs:pattern value="PRE[0-9]{8}(1[0-9]{14}|2[0-9A-Z]{14})[0-9]{17}[0-9A-Z]{9}[0-9]{7}"/>"#,
+            r#"<xs:pattern value="EVT[0-9]{8}(1[0-9]{14}|2[0-9A-Z]{14})[0-9]{17}[0-9A-Z]{9}[0-9]{10}"/>"#,
+        ] {
+            assert!(simples.contains(padrao), "{padrao}");
+        }
+        // Produção continua no pacote publicado.
+        let producao = String::from_utf8_lossy(PRODUCAO[2].1);
+        assert!(!producao.contains(r"1\.02"));
     }
 }

@@ -25,6 +25,24 @@ Retenções e regime normal ficam para as próximas entregas.
 O XSD de produção publicado tem um defeito no padrão da série (`^`/`$` literais); a crate embute
 a versão corrigida dessa única linha — detalhe em `src/nfse/schemas/README.md`.
 
+### Leiaute 1.02 na produção restrita (provisório, 07-12-2026)
+
+Desde 07-12-2026 a produção restrita (`SefinNacional_1.8.0`) só aceita `versao="1.02"` na DPS e
+no pedido de evento, e gera chaves com **letras no código numérico** (posições 41–49). A crate
+escreve a versão por ambiente (`Ambiente::versao_leiaute()`):
+
+| Ambiente | `versao` |
+|---|---|
+| Produção | **1.01**, o leiaute publicado. Os endpoints 1.01 seguem em paralelo aos novos 1.02 (NT 009) |
+| Produção restrita | **1.02** |
+
+O XSD da produção restrita aceita a 1.02 e a chave nova por uma alteração local documentada em
+`src/nfse/schemas/README.md`. Ela é provisória até a publicação do pacote 1.02.
+
+A consulta do evento (`GET /nfse/{chave}/eventos/101101/1`) também mudou na 1.8.0. Agora devolve
+`eventos: [{ arquivoXml, tipoEvento, numeroPedidoRegistroEvento, … }]`, com `arquivoXml` = Base64
+do texto Base64 do GZip. O formato antigo (`eventoXmlGZipB64` na raiz) continua aceito.
+
 ## IBS/CBS na DPS
 
 IBS/CBS faz parte da API pública de emissão de NFS-e. Na emissão regular de serviço nacional
@@ -64,7 +82,7 @@ variáveis documentadas em [`env.example`](../env.example).
 
 ## Cancelamento direto
 
-O `NfseClient` assina o `pedRegEvento` v1.01, valida o XSD do ambiente e envia
+O `NfseClient` assina o `pedRegEvento` na versão do ambiente (`Ambiente::versao_leiaute`), valida o XSD do ambiente e envia
 `pedidoRegistroEventoXmlGZipB64` em `POST /nfse/{chave}/eventos`. Antes de cada envio consulta
 `GET /nfse/{chave}/eventos/101101/1`. Quando a SEFIN devolve o evento, a crate confere o XSD
 e o vínculo com a nota, o ambiente e a sequência. Persista esse XML no registro da nota.

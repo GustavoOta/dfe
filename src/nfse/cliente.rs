@@ -567,8 +567,53 @@ struct RespostaEventoJson {
     versao_aplicativo: Option<String>,
     #[serde(rename = "eventoXmlGZipB64", alias = "EventoXmlGZipB64")]
     evento_xml_gzip_b64: Option<String>,
+    /// Consulta do evento na SEFIN 1.8.0 (produção restrita, 07-12-2026): lista em vez de
+    /// `eventoXmlGZipB64` na raiz.
+    #[serde(default, alias = "Eventos")]
+    eventos: Vec<EventoListadoJson>,
     #[serde(flatten)]
     comum: RespostaJson,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventoListadoJson {
+    #[serde(alias = "ArquivoXml")]
+    arquivo_xml: Option<String>,
+    #[serde(alias = "TipoEvento")]
+    tipo_evento: Option<serde_json::Value>,
+    #[serde(alias = "NumeroPedidoRegistroEvento")]
+    numero_pedido_registro_evento: Option<u32>,
+}
+
+impl EventoListadoJson {
+    /// Evento 101101, sequência 1 (o tipo vem como número na 1.8.0; aceita texto também).
+    fn e_cancelamento(&self) -> bool {
+        let tipo = match &self.tipo_evento {
+            Some(serde_json::Value::Number(n)) => n.to_string(),
+            Some(serde_json::Value::String(s)) => s.trim().trim_start_matches('e').to_string(),
+            _ => return false,
+        };
+        tipo == cancelamento::CODIGO && self.numero_pedido_registro_evento.unwrap_or(1) == 1
+    }
+}
+
+/// `arquivoXml` da lista de eventos. Na 1.8.0 vem o Base64 do texto Base64 do GZip; aceita
+/// também uma camada só ou o XML sem compactação, já que o formato não está publicado.
+fn arquivo_xml(texto: &str) -> Result<String> {
+    let bytes = STANDARD
+        .decode(texto.trim())
+        .map_err(|e| DfeError::Xml(format!("NFS-e: Base64 inválido: {e}")))?;
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        return descompactar(texto);
+    }
+    let interno =
+        String::from_utf8(bytes).map_err(|_| DfeError::Xml("NFS-e: XML fora de UTF-8".into()))?;
+    if interno.trim_start().starts_with('<') {
+        Ok(interno)
+    } else {
+        descompactar(&interno)
+    }
 }
 
 fn evento_cancelamento(
@@ -577,11 +622,16 @@ fn evento_cancelamento(
     json: &RespostaEventoJson,
     resposta: &RespostaHttp,
 ) -> Result<EventoCancelamento> {
-    let xml = json
-        .evento_xml_gzip_b64
-        .as_deref()
-        .ok_or_else(|| inesperada(resposta))
-        .and_then(descompactar)?;
+    let xml = match json.evento_xml_gzip_b64.as_deref() {
+        Some(b64) => descompactar(b64)?,
+        None => json
+            .eventos
+            .iter()
+            .find(|e| e.e_cancelamento())
+            .and_then(|e| e.arquivo_xml.as_deref())
+            .ok_or_else(|| inesperada(resposta))
+            .and_then(arquivo_xml)?,
+    };
     cancelamento::ler_evento(ambiente, chave, xml)
 }
 
