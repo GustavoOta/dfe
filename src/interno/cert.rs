@@ -81,7 +81,7 @@ impl Sign {
 ///
 /// Refere-se ao certificado **folha** (o da empresa), nunca à CA da cadeia.
 /// Não expõe a chave privada. Datas no formato `AAAA/MM/DD`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertInfo {
     pub subject: String,
     pub issuer: String,

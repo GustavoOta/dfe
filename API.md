@@ -33,8 +33,10 @@ dfe = { version = "…", default-features = false, features = ["danfe"] }
 ## Vencimento do certificado A1 — `VencimentoCertificadoBuilder`
 
 Use `VencimentoCertificadoBuilder::new().cert(caminho, senha).build()` para ler o PFX local e
-obter `data_vencimento`, `dias_restantes` e `situacao` em uma consulta. O padrão é avisar com até
-30 dias de antecedência. Use `.dias_aviso(n)` para ajustar o limite.
+obter `metadados`, `data_vencimento`, `dias_restantes` e `situacao` em uma consulta. `metadados`
+é um `CertInfo` com o titular (`subject`), o emissor (`issuer`) e as datas de validade
+(`valid_from` e `valid_to`, em `AAAA/MM/DD`). Use `.dias_aviso(n)` para ajustar a antecedência
+do aviso. O padrão é 30 dias.
 
 `SituacaoVencimento` distingue `NoPrazo`, `AVencer`, `VenceHoje` e `Vencido`. A contagem usa
 datas de calendário em UTC e devolve dias negativos após a data de vencimento.

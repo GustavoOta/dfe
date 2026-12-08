@@ -56,14 +56,15 @@ operação e descartado no fim.
 
 ## Aviso de vencimento do A1
 
-`VencimentoCertificadoBuilder` lê o PFX e devolve a data de vencimento, os dias restantes e a
-situação já calculados. O aviso começa 30 dias antes por padrão. Use `.dias_aviso(n)` para
-definir outra antecedência.
+`VencimentoCertificadoBuilder` devolve os metadados e o vencimento calculado em uma leitura do
+PFX. `metadados` é um `CertInfo` com titular (`subject`), emissor (`issuer`), início
+(`valid_from`) e fim da validade (`valid_to`). As datas dos metadados usam `AAAA/MM/DD`.
+O aviso usa 30 dias de antecedência por padrão. Use `.dias_aviso(n)` para ajustar esse limite.
 
 ```rust
 use dfe::{DfeError, SituacaoVencimento, VencimentoCertificadoBuilder};
 
-fn avisar_validade_a1(
+fn consultar_a1(
     caminho_pfx: &str,
     senha: &str,
     antecedencia: u32,
@@ -72,6 +73,11 @@ fn avisar_validade_a1(
         .cert(caminho_pfx, senha)
         .dias_aviso(antecedencia)
         .build()?;
+
+    let metadados = &vencimento.metadados;
+    println!("Titular: {}", metadados.subject);
+    println!("Emissor: {}", metadados.issuer);
+    println!("Validade: {} a {}", metadados.valid_from, metadados.valid_to);
 
     match vencimento.situacao {
         SituacaoVencimento::Vencido => {
