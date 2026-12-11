@@ -328,7 +328,8 @@ fn qrcode_v3_offline_payload_sem_assinatura(
 mod qrcode_v2_online_tests {
     use super::*;
 
-    const CHAVE: &str = "35261147810175000128650998947703461187964482";
+    /// CNPJ fictício (11.222.333/0001-81); nunca o do certificado de teste — a crate é pública.
+    const CHAVE: &str = "35261111222333000181650998947703461187964483";
     /// Alternativa do `qrCode` para v2 on-line, copiada de `schemas/leiauteNFe_v4.00.xsd`.
     const PADRAO_XSD: &str = r"^((HTTPS?|https?)://.*\?p=([0-9]{34}(1|3|4)[0-9]{9})\|[2]\|[1-2]\|(0|[1-9]{1}([0-9]{1,5})?)\|[A-Fa-f0-9]{40})$";
 

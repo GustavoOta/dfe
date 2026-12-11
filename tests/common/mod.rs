@@ -110,7 +110,7 @@ pub fn live_env() -> Option<LiveEnv> {
     Some(LiveEnv {
         cert_path,
         cert_pass: std::env::var("DFE_TEST_CERT_PASS").unwrap_or_default(),
-        // Aceita com ou sem pontuação ("47.810.175/0001-28"); a SEFAZ quer só os caracteres.
+        // Aceita com ou sem pontuação ("11.222.333/0001-81"); a SEFAZ quer só os caracteres.
         cnpj: non_empty("DFE_TEST_CNPJ")
             .unwrap_or_default()
             .chars()
