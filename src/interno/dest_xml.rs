@@ -1,6 +1,6 @@
 use crate::error::{DfeError, Result};
 use crate::tipos::{Dest, Ide};
-use quick_xml::events::BytesText;
+use crate::interno::texto_c14n::texto_c14n;
 use quick_xml::writer::Writer;
 use std::io::Cursor;
 
@@ -27,16 +27,16 @@ fn dest55(dest: &Dest) -> Result<String> {
         .create_element("dest")
         .write_inner_content(|writer| {
             if let Some(cnpj) = &dest.cnpj {
-                writer.create_element("CNPJ").write_text_content(BytesText::new(cnpj))?;
+                writer.create_element("CNPJ").write_text_content(texto_c14n(cnpj))?;
             }
             if let Some(cpf) = &dest.cpf {
-                writer.create_element("CPF").write_text_content(BytesText::new(cpf))?;
+                writer.create_element("CPF").write_text_content(texto_c14n(cpf))?;
             }
             if let Some(id_estrangeiro) = &dest.id_estrangeiro {
-                writer.create_element("idEstrangeiro").write_text_content(BytesText::new(id_estrangeiro))?;
+                writer.create_element("idEstrangeiro").write_text_content(texto_c14n(id_estrangeiro))?;
             }
             if let Some(x_nome) = &dest.x_nome {
-                writer.create_element("xNome").write_text_content(BytesText::new(x_nome))?;
+                writer.create_element("xNome").write_text_content(texto_c14n(x_nome))?;
             }
 
             if dest.x_lgr.is_some() || dest.nro.is_some() || dest.x_bairro.is_some()
@@ -46,16 +46,16 @@ fn dest55(dest: &Dest) -> Result<String> {
             }
 
             if let Some(ind_ie_dest) = dest.ind_ie_dest {
-                writer.create_element("indIEDest").write_text_content(BytesText::new(&ind_ie_dest.to_string()))?;
+                writer.create_element("indIEDest").write_text_content(texto_c14n(&ind_ie_dest.to_string()))?;
             }
             if let Some(ie) = &dest.ie {
                 if dest.ind_ie_dest == Some(1) {
-                    writer.create_element("IE").write_text_content(BytesText::new(ie))?;
+                    writer.create_element("IE").write_text_content(texto_c14n(ie))?;
                 }
             }
-            if let Some(isuf) = &dest.isuf { writer.create_element("ISUF").write_text_content(BytesText::new(isuf))?; }
-            if let Some(im) = &dest.im { writer.create_element("IM").write_text_content(BytesText::new(im))?; }
-            if let Some(email) = &dest.email { writer.create_element("email").write_text_content(BytesText::new(email))?; }
+            if let Some(isuf) = &dest.isuf { writer.create_element("ISUF").write_text_content(texto_c14n(isuf))?; }
+            if let Some(im) = &dest.im { writer.create_element("IM").write_text_content(texto_c14n(im))?; }
+            if let Some(email) = &dest.email { writer.create_element("email").write_text_content(texto_c14n(email))?; }
 
             Ok(())
         })?;
@@ -68,14 +68,14 @@ fn dest65(dest: &Dest, ambiente: &u8) -> Result<String> {
     writer
         .create_element("dest")
         .write_inner_content(|writer| {
-            if let Some(cnpj) = &dest.cnpj { writer.create_element("CNPJ").write_text_content(BytesText::new(cnpj))?; }
-            if let Some(cpf) = &dest.cpf { writer.create_element("CPF").write_text_content(BytesText::new(cpf))?; }
-            if let Some(id_estrangeiro) = &dest.id_estrangeiro { writer.create_element("idEstrangeiro").write_text_content(BytesText::new(id_estrangeiro))?; }
+            if let Some(cnpj) = &dest.cnpj { writer.create_element("CNPJ").write_text_content(texto_c14n(cnpj))?; }
+            if let Some(cpf) = &dest.cpf { writer.create_element("CPF").write_text_content(texto_c14n(cpf))?; }
+            if let Some(id_estrangeiro) = &dest.id_estrangeiro { writer.create_element("idEstrangeiro").write_text_content(texto_c14n(id_estrangeiro))?; }
             if let Some(x_nome) = &dest.x_nome {
                 let x_nome = x_nome_validate(x_nome, ambiente).map_err(|e| {
                     std::io::Error::new(std::io::ErrorKind::Other, e.to_string())
                 })?;
-                writer.create_element("xNome").write_text_content(BytesText::new(x_nome.as_str()))?;
+                writer.create_element("xNome").write_text_content(texto_c14n(x_nome.as_str()))?;
             }
 
             // NT 2026.007 (regra 12E02-10, rejeição 181): a SEFAZ procura o CNPJ do destinatário
@@ -88,7 +88,7 @@ fn dest65(dest: &Dest, ambiente: &u8) -> Result<String> {
             }
 
             let ind_ie_dest = dest.ind_ie_dest.unwrap_or(9);
-            writer.create_element("indIEDest").write_text_content(BytesText::new(&ind_ie_dest.to_string()))?;
+            writer.create_element("indIEDest").write_text_content(texto_c14n(&ind_ie_dest.to_string()))?;
 
             Ok(())
         })?;
@@ -110,16 +110,16 @@ fn endereco_completo(dest: &Dest) -> bool {
 /// `<enderDest>` na ordem do `TEndereco`; campo ausente fica fora.
 fn write_ender_dest(writer: &mut Writer<Cursor<Vec<u8>>>, dest: &Dest) -> std::io::Result<()> {
     writer.create_element("enderDest").write_inner_content(|writer| {
-        if let Some(x_lgr) = &dest.x_lgr { writer.create_element("xLgr").write_text_content(BytesText::new(x_lgr))?; }
-        if let Some(nro) = &dest.nro { writer.create_element("nro").write_text_content(BytesText::new(nro))?; }
-        if let Some(x_bairro) = &dest.x_bairro { writer.create_element("xBairro").write_text_content(BytesText::new(x_bairro))?; }
-        if let Some(c_mun) = &dest.c_mun { writer.create_element("cMun").write_text_content(BytesText::new(c_mun))?; }
-        if let Some(x_mun) = &dest.x_mun { writer.create_element("xMun").write_text_content(BytesText::new(x_mun))?; }
-        if let Some(uf) = &dest.uf { writer.create_element("UF").write_text_content(BytesText::new(uf))?; }
-        if let Some(cep) = &dest.cep { writer.create_element("CEP").write_text_content(BytesText::new(cep))?; }
-        if let Some(c_pais) = &dest.c_pais { writer.create_element("cPais").write_text_content(BytesText::new(c_pais))?; }
-        if let Some(x_pais) = &dest.x_pais { writer.create_element("xPais").write_text_content(BytesText::new(x_pais))?; }
-        if let Some(fone) = &dest.fone { writer.create_element("fone").write_text_content(BytesText::new(fone))?; }
+        if let Some(x_lgr) = &dest.x_lgr { writer.create_element("xLgr").write_text_content(texto_c14n(x_lgr))?; }
+        if let Some(nro) = &dest.nro { writer.create_element("nro").write_text_content(texto_c14n(nro))?; }
+        if let Some(x_bairro) = &dest.x_bairro { writer.create_element("xBairro").write_text_content(texto_c14n(x_bairro))?; }
+        if let Some(c_mun) = &dest.c_mun { writer.create_element("cMun").write_text_content(texto_c14n(c_mun))?; }
+        if let Some(x_mun) = &dest.x_mun { writer.create_element("xMun").write_text_content(texto_c14n(x_mun))?; }
+        if let Some(uf) = &dest.uf { writer.create_element("UF").write_text_content(texto_c14n(uf))?; }
+        if let Some(cep) = &dest.cep { writer.create_element("CEP").write_text_content(texto_c14n(cep))?; }
+        if let Some(c_pais) = &dest.c_pais { writer.create_element("cPais").write_text_content(texto_c14n(c_pais))?; }
+        if let Some(x_pais) = &dest.x_pais { writer.create_element("xPais").write_text_content(texto_c14n(x_pais))?; }
+        if let Some(fone) = &dest.fone { writer.create_element("fone").write_text_content(texto_c14n(fone))?; }
         Ok(())
     })?;
     Ok(())
@@ -193,6 +193,25 @@ mod tests {
         assert!(!xml.contains("<CPF>"), "não deveria ter <CPF>: {xml}");
         assert!(xml.contains("<indIEDest>1</indIEDest>"), "esperava indIEDest 1: {xml}");
         assert!(xml.contains("<IE>110042490114</IE>"), "esperava <IE> p/ contribuinte: {xml}");
+    }
+
+    /// Regressão da rejeição 297 (homologação SP, 11-12-2026): `'` e `"` em texto saíam como
+    /// `&apos;`/`&quot;`. A assinatura é calculada sobre este texto, mas a SEFAZ aplica a C14N
+    /// de verdade, que escreve `'` e `"` crus, e o digest não batia. Só `&`, `<` e `>` viram
+    /// entidade — o mesmo que a NFS-e já fazia (E0714).
+    #[test]
+    fn texto_do_destinatario_sai_na_forma_canonica() {
+        let mut dest = dest65_cnpj_com_endereco();
+        dest.x_nome = Some("SANT'ANA \"MATRIZ\" & CIA <X>".to_string());
+        dest.x_lgr = Some("RUA D'AVILA".to_string());
+        for mod_ in [55, 65] {
+            let xml = DestTAG::build(&Some(dest.clone()), &ide(mod_, 1)).unwrap();
+            assert!(!xml.contains("&apos;") && !xml.contains("&quot;"), "mod {mod_}: {xml}");
+            assert!(xml.contains("<xLgr>RUA D'AVILA</xLgr>"), "mod {mod_}: {xml}");
+            if mod_ == 55 {
+                assert!(xml.contains("<xNome>SANT'ANA \"MATRIZ\" &amp; CIA &lt;X&gt;</xNome>"), "{xml}");
+            }
+        }
     }
 
     // ─── NFC-e (modelo 65) ───────────────────────────────────────────────────

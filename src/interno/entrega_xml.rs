@@ -1,6 +1,6 @@
 use crate::error::Result;
 use crate::tipos::Entrega;
-use quick_xml::events::BytesText;
+use crate::interno::texto_c14n::texto_c14n;
 use quick_xml::writer::Writer;
 use std::io::Cursor;
 
@@ -21,52 +21,52 @@ impl EntregaTAG {
             .create_element("entrega")
             .write_inner_content(|writer| {
                 if let Some(cnpj) = &e.cnpj {
-                    writer.create_element("CNPJ").write_text_content(BytesText::new(cnpj))?;
+                    writer.create_element("CNPJ").write_text_content(texto_c14n(cnpj))?;
                 }
                 if let Some(cpf) = &e.cpf {
-                    writer.create_element("CPF").write_text_content(BytesText::new(cpf))?;
+                    writer.create_element("CPF").write_text_content(texto_c14n(cpf))?;
                 }
                 if let Some(x_nome) = &e.x_nome {
-                    writer.create_element("xNome").write_text_content(BytesText::new(x_nome))?;
+                    writer.create_element("xNome").write_text_content(texto_c14n(x_nome))?;
                 }
                 if let Some(x_lgr) = &e.x_lgr {
-                    writer.create_element("xLgr").write_text_content(BytesText::new(x_lgr))?;
+                    writer.create_element("xLgr").write_text_content(texto_c14n(x_lgr))?;
                 }
                 if let Some(nro) = &e.nro {
-                    writer.create_element("nro").write_text_content(BytesText::new(nro))?;
+                    writer.create_element("nro").write_text_content(texto_c14n(nro))?;
                 }
                 if let Some(x_cpl) = &e.x_cpl {
-                    writer.create_element("xCpl").write_text_content(BytesText::new(x_cpl))?;
+                    writer.create_element("xCpl").write_text_content(texto_c14n(x_cpl))?;
                 }
                 if let Some(x_bairro) = &e.x_bairro {
-                    writer.create_element("xBairro").write_text_content(BytesText::new(x_bairro))?;
+                    writer.create_element("xBairro").write_text_content(texto_c14n(x_bairro))?;
                 }
                 if let Some(c_mun) = &e.c_mun {
-                    writer.create_element("cMun").write_text_content(BytesText::new(c_mun))?;
+                    writer.create_element("cMun").write_text_content(texto_c14n(c_mun))?;
                 }
                 if let Some(x_mun) = &e.x_mun {
-                    writer.create_element("xMun").write_text_content(BytesText::new(x_mun))?;
+                    writer.create_element("xMun").write_text_content(texto_c14n(x_mun))?;
                 }
                 if let Some(uf) = &e.uf {
-                    writer.create_element("UF").write_text_content(BytesText::new(uf))?;
+                    writer.create_element("UF").write_text_content(texto_c14n(uf))?;
                 }
                 if let Some(cep) = &e.cep {
-                    writer.create_element("CEP").write_text_content(BytesText::new(cep))?;
+                    writer.create_element("CEP").write_text_content(texto_c14n(cep))?;
                 }
                 if let Some(c_pais) = &e.c_pais {
-                    writer.create_element("cPais").write_text_content(BytesText::new(c_pais))?;
+                    writer.create_element("cPais").write_text_content(texto_c14n(c_pais))?;
                 }
                 if let Some(x_pais) = &e.x_pais {
-                    writer.create_element("xPais").write_text_content(BytesText::new(x_pais))?;
+                    writer.create_element("xPais").write_text_content(texto_c14n(x_pais))?;
                 }
                 if let Some(fone) = &e.fone {
-                    writer.create_element("fone").write_text_content(BytesText::new(fone))?;
+                    writer.create_element("fone").write_text_content(texto_c14n(fone))?;
                 }
                 if let Some(email) = &e.email {
-                    writer.create_element("email").write_text_content(BytesText::new(email))?;
+                    writer.create_element("email").write_text_content(texto_c14n(email))?;
                 }
                 if let Some(ie) = &e.ie {
-                    writer.create_element("IE").write_text_content(BytesText::new(ie))?;
+                    writer.create_element("IE").write_text_content(texto_c14n(ie))?;
                 }
                 Ok(())
             })?;
@@ -83,6 +83,25 @@ mod tests {
     #[test]
     fn sem_entrega_produz_string_vazia() {
         assert_eq!(EntregaTAG::build(&None).unwrap(), "");
+    }
+
+    /// Regressão da 297: apóstrofo/aspas no endereço de entrega saem crus (forma canônica).
+    #[test]
+    fn texto_da_entrega_sai_na_forma_canonica() {
+        let e = Entrega {
+            cpf: Some("12345678909".to_string()),
+            x_nome: Some("JOANA D'ARC \"CASA\"".to_string()),
+            x_lgr: Some("RUA SANT'ANA & FILHOS".to_string()),
+            nro: Some("1".to_string()),
+            x_bairro: Some("Centro".to_string()),
+            c_mun: Some("3550308".to_string()),
+            x_mun: Some("Sao Paulo".to_string()),
+            uf: Some("SP".to_string()),
+            ..Default::default()
+        };
+        let xml = EntregaTAG::build(&Some(e)).unwrap();
+        assert!(!xml.contains("&apos;") && !xml.contains("&quot;"), "{xml}");
+        assert!(xml.contains("<xLgr>RUA SANT'ANA &amp; FILHOS</xLgr>"), "{xml}");
     }
 
     #[test]

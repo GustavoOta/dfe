@@ -6,6 +6,13 @@ Fases do refactor de arquitetura em `planning/ARQUITETURA_REFACTOR.md`.
 ## [Unreleased]
 
 ### Fixed
+- **NF-e/NFC-e — rejeição 297 com apóstrofo ou aspas em texto livre (11-12-2026):** o
+  destinatário, a entrega, os eventos (justificativa do cancelamento, texto da CC-e) e a
+  inutilização escreviam `'` e `"` como `&apos;`/`&quot;`. A assinatura é calculada sobre esse
+  texto, mas a SEFAZ aplica a C14N, que escreve os dois crus, e o digest não batia ("Assinatura
+  difere do calculado"). O texto passa a sair na forma canônica (`interno::texto_c14n`: só `&`,
+  `<` e `>` viram entidade), como a NFS-e já fazia. Confirmado em homologação SP com
+  destinatário `RUA SANT'ANA "D'AVILA"`.
 - **NFS-e Nacional — produção restrita na SEFIN 1.8.0 (07-12-2026):**
   - A crate escreve `versao="1.02"` na DPS e no `pedRegEvento` da produção restrita. Produção
     segue em 1.01 (`Ambiente::versao_leiaute`).

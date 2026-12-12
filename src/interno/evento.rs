@@ -12,7 +12,7 @@
 
 use crate::error::{DfeError, Result};
 use crate::interno::dates::get_current_date_time;
-use quick_xml::events::BytesText;
+use crate::interno::texto_c14n::texto_c14n;
 use quick_xml::writer::Writer;
 use std::io::Cursor;
 
@@ -46,21 +46,21 @@ pub fn inf_evento_xml(ev: &InfEvento) -> Result<String> {
         .with_attribute(("xmlns", "http://www.portalfiscal.inf.br/nfe"))
         .with_attribute(("Id", inf_evento_id.as_str()))
         .write_inner_content(|w| {
-            w.create_element("cOrgao").write_text_content(BytesText::new(ev.c_orgao))?;
-            w.create_element("tpAmb").write_text_content(BytesText::new(&tp_amb))?;
-            w.create_element("CNPJ").write_text_content(BytesText::new(ev.cnpj))?;
-            w.create_element("chNFe").write_text_content(BytesText::new(ev.chave))?;
-            w.create_element("dhEvento").write_text_content(BytesText::new(&dh_evento))?;
-            w.create_element("tpEvento").write_text_content(BytesText::new(ev.tp_evento))?;
-            w.create_element("nSeqEvento").write_text_content(BytesText::new(&n_seq_evento))?;
-            w.create_element("verEvento").write_text_content(BytesText::new(ev.ver_evento))?;
+            w.create_element("cOrgao").write_text_content(texto_c14n(ev.c_orgao))?;
+            w.create_element("tpAmb").write_text_content(texto_c14n(&tp_amb))?;
+            w.create_element("CNPJ").write_text_content(texto_c14n(ev.cnpj))?;
+            w.create_element("chNFe").write_text_content(texto_c14n(ev.chave))?;
+            w.create_element("dhEvento").write_text_content(texto_c14n(&dh_evento))?;
+            w.create_element("tpEvento").write_text_content(texto_c14n(ev.tp_evento))?;
+            w.create_element("nSeqEvento").write_text_content(texto_c14n(&n_seq_evento))?;
+            w.create_element("verEvento").write_text_content(texto_c14n(ev.ver_evento))?;
             w.create_element("detEvento")
                 .with_attribute(("versao", ev.ver_evento))
                 .write_inner_content(|w| {
                     w.create_element("descEvento")
-                        .write_text_content(BytesText::new(ev.desc_evento))?;
+                        .write_text_content(texto_c14n(ev.desc_evento))?;
                     for (tag, val) in ev.det_campos {
-                        w.create_element(*tag).write_text_content(BytesText::new(val))?;
+                        w.create_element(*tag).write_text_content(texto_c14n(val))?;
                     }
                     Ok(())
                 })?;
@@ -105,7 +105,7 @@ pub fn env_evento_xml(inf_evento: &str, signature: &str) -> Result<String> {
                                 .write_inner_content(|writer| {
                                     writer
                                         .create_element("idLote")
-                                        .write_text_content(BytesText::new(lote_id))?;
+                                        .write_text_content(texto_c14n(lote_id))?;
                                     writer
                                         .create_element("evento")
                                         .with_attribute((
@@ -219,6 +219,26 @@ mod tests {
     // Golden do envelope envEvento — capturado da impl anterior (idêntica em cancelar/manifestacao,
     // agora unificada aqui). idLote (volátil) é redigido. Deve casar byte-a-byte com o antigo
     // golden `cancelar::tests::golden_envelope_xml`.
+    /// Regressão da 297: a justificativa do cancelamento e o texto da CC-e são livres; `'` e `"`
+    /// saem crus (forma canônica), senão o digest não bate com a C14N da SEFAZ.
+    #[test]
+    fn texto_do_evento_sai_na_forma_canonica() {
+        let ev = InfEvento {
+            c_orgao: "35",
+            tp_amb: 2,
+            cnpj: "11222333000181",
+            chave: "35261211222333000181650010000000011000000010",
+            tp_evento: "110111",
+            n_seq_evento: 1,
+            ver_evento: "1.00",
+            desc_evento: "Cancelamento",
+            det_campos: &[("nProt", "135260000000001"), ("xJust", "Cliente D'Avila desistiu \"da compra\" & pagou")],
+        };
+        let xml = inf_evento_xml(&ev).unwrap();
+        assert!(!xml.contains("&apos;") && !xml.contains("&quot;"), "{xml}");
+        assert!(xml.contains("<xJust>Cliente D'Avila desistiu \"da compra\" &amp; pagou</xJust>"), "{xml}");
+    }
+
     #[test]
     fn golden_env_evento_xml() {
         let out = env_evento_xml("<infEvento>FIXO</infEvento>", "<Signature>FIXO</Signature>").unwrap();

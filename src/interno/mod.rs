@@ -14,6 +14,7 @@ pub mod dest_xml;
 pub mod entrega_xml;
 pub mod evento;
 pub mod extract;
+pub mod texto_c14n;
 pub mod transporte;
 pub mod uf;
 #[cfg(feature = "validacao-xsd")]

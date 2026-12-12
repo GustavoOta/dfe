@@ -1,7 +1,7 @@
 //! Montagem do `infInut` (nó assinado) e do envelope SOAP do `NFeInutilizacao4`.
 
 use crate::error::Result;
-use quick_xml::events::BytesText;
+use crate::interno::texto_c14n::texto_c14n;
 use quick_xml::writer::Writer;
 use std::io::Cursor;
 
@@ -48,25 +48,25 @@ pub(super) fn inf_inut_xml(p: &Pedido) -> Result<String> {
         .with_attribute(("Id", id.as_str()))
         .write_inner_content(|w| {
             w.create_element("tpAmb")
-                .write_text_content(BytesText::new(&tp_amb))?;
+                .write_text_content(texto_c14n(&tp_amb))?;
             w.create_element("xServ")
-                .write_text_content(BytesText::new("INUTILIZAR"))?;
+                .write_text_content(texto_c14n("INUTILIZAR"))?;
             w.create_element("cUF")
-                .write_text_content(BytesText::new(p.c_uf))?;
+                .write_text_content(texto_c14n(p.c_uf))?;
             w.create_element("ano")
-                .write_text_content(BytesText::new(p.ano))?;
+                .write_text_content(texto_c14n(p.ano))?;
             w.create_element("CNPJ")
-                .write_text_content(BytesText::new(p.cnpj))?;
+                .write_text_content(texto_c14n(p.cnpj))?;
             w.create_element("mod")
-                .write_text_content(BytesText::new(&mod_))?;
+                .write_text_content(texto_c14n(&mod_))?;
             w.create_element("serie")
-                .write_text_content(BytesText::new(&serie))?;
+                .write_text_content(texto_c14n(&serie))?;
             w.create_element("nNFIni")
-                .write_text_content(BytesText::new(&n_ini))?;
+                .write_text_content(texto_c14n(&n_ini))?;
             w.create_element("nNFFin")
-                .write_text_content(BytesText::new(&n_fin))?;
+                .write_text_content(texto_c14n(&n_fin))?;
             w.create_element("xJust")
-                .write_text_content(BytesText::new(p.justificativa))?;
+                .write_text_content(texto_c14n(p.justificativa))?;
             Ok(())
         })?;
 
@@ -129,6 +129,16 @@ mod tests {
             "<infInut>FIXO</infInut>",
             "<Signature>FIXA</Signature>"
         ));
+    }
+
+    /// Regressão da 297: apóstrofo/aspas na justificativa saem crus (forma canônica).
+    #[test]
+    fn justificativa_sai_na_forma_canonica() {
+        let mut p = pedido();
+        p.justificativa = "Falha na emissao do caixa \"2\" da loja D'Avila";
+        let xml = inf_inut_xml(&p).unwrap();
+        assert!(!xml.contains("&apos;") && !xml.contains("&quot;"), "{xml}");
+        assert!(xml.contains("caixa \"2\" da loja D'Avila</xJust>"), "{xml}");
     }
 
     // xJust é texto livre digitado pelo operador — precisa ser escapado, senão um `&` quebra o XML.
