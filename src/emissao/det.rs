@@ -175,7 +175,8 @@ pub fn det_process(
                 let pis = select_pis_process(&d.pis);
                 let cofins = select_cofins_process(&d.cofins);
                 let ibs_cbs = match d.ibs_cbs.as_ref() {
-                    Some(ib) if ib.calcular => {
+                    // CST 620: sem base nem alíquota; o `gIBSCBSMono` sai em `monofasia::aplicar`.
+                    Some(ib) if ib.calcular && !super::monofasia::cst_monofasico(&ib.cst) => {
                         let v_prod = arred_decimal(para_decimal(d.v_prod), 2);
                         let base = v_prod + v_frete_value.unwrap_or_default()
                             + v_outro_value.unwrap_or_default() - v_desc_value.unwrap_or_default();
@@ -245,6 +246,7 @@ fn ibs_cbs_calculado(ib: &IbsCbs, v_bc: Decimal) -> IbsCbs {
         calcular: false,
         p_red_ibs: ib.p_red_ibs,
         p_red_cbs: ib.p_red_cbs,
+        monofasia: ib.monofasia.clone(),
     }
 }
 
@@ -286,6 +288,15 @@ pub(super) fn tirar_grupo_ibscbs(dets: &mut [DetProcess], csts: &[String]) {
 
 fn ibs_cbs_process(ibs_cbs: Option<&IbsCbs>) -> Option<IBSCBSProcess> {
     let ibs = ibs_cbs?;
+    if super::monofasia::cst_monofasico(&ibs.cst) {
+        return Some(IBSCBSProcess {
+            cst: ibs.cst.clone(),
+            c_class_trib: ibs.class_trib.clone(),
+            g_ibscbs: None,
+            g_ibscbs_mono: None,
+            g_trib_sn: None,
+        });
+    }
     let (red_ibs, red_cbs) = reducoes(ibs);
     let v_ibs_uf = arred_rtc(ibs.v_ibs_uf, 2);
     let v_ibs_mun = arred_rtc(ibs.v_ibs_mun, 2);
@@ -293,6 +304,7 @@ fn ibs_cbs_process(ibs_cbs: Option<&IbsCbs>) -> Option<IBSCBSProcess> {
         cst: ibs.cst.clone(),
         c_class_trib: ibs.class_trib.clone(),
         g_trib_sn: None,
+        g_ibscbs_mono: None,
         g_ibscbs: Some(GIBSCBS {
             v_bc: fmt_rtc(ibs.v_bc, 2),
             g_ibs_uf: GIBSUF {
@@ -968,7 +980,7 @@ mod tests {
             cst: "000".into(), class_trib: "000001".into(),
             v_bc: d("999.00"), p_ibs_uf: d("0.10"), v_ibs_uf: d("9.99"), p_ibs_mun: d("0.00"),
             v_ibs_mun: d("0.00"), p_cbs: d("0.90"), v_cbs: d("9.99"), calcular,
-            p_red_ibs: None, p_red_cbs: None,
+            p_red_ibs: None, p_red_cbs: None, monofasia: None,
         }
     }
 
@@ -1018,7 +1030,7 @@ mod tests {
         let d = |s: &str| Decimal::from_str_exact(s).unwrap();
         crate::tipos::IbsCbs {
             cst: cst.into(), class_trib: "200014".into(),
-            p_red_ibs: Some(d(red)), p_red_cbs: Some(d(red)),
+            p_red_ibs: Some(d(red)), p_red_cbs: Some(d(red)), monofasia: None,
             ..ibs(true)
         }
     }
@@ -1445,7 +1457,11 @@ mod tests_icms_tudo {
         let d61 = Det { comb: Some(comb()), ..item(600.0, 100.0, p61) };
         let dets = det_process(vec![d15, d61], 65, 1, None, None, None, None).unwrap();
         let tot = total_process(Total::default(), dets, 1, None).unwrap().icms_tot;
-        assert_eq!(tot.q_bc_mono.as_deref(), Some("250.0000"));
+        // No ICMSTot as quantidades são TDec_1302 (2 casas), diferente do item (TDec_1104v):
+        // com 4 casas o XSD reprovava toda nota com ICMS monofásico.
+        assert_eq!(tot.q_bc_mono.as_deref(), Some("250.00"));
+        assert_eq!(tot.q_bc_mono_reten.as_deref(), Some("250.00"));
+        assert_eq!(tot.q_bc_mono_ret.as_deref(), Some("100.00"));
         assert_eq!(tot.v_icms_mono.as_deref(), Some("305.00"));
         assert_eq!(tot.v_icms_mono_reten.as_deref(), Some("125.00"));
         assert_eq!(tot.v_icms_mono_ret.as_deref(), Some("122.00"));

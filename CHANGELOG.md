@@ -5,7 +5,29 @@ Fases do refactor de arquitetura em `planning/ARQUITETURA_REFACTOR.md`.
 
 ## [Unreleased]
 
+Versão no `Cargo.toml`: **0.8.5** (13-12-2026). `IbsCbs` ganhou um campo público: quem o monta por
+literal precisa acrescentar `monofasia: None`.
+
+### Added
+- **Revenda de gás de cozinha — `emissao::glp` (13-12-2026):** `glp::aplicar(&mut det, &RevendaGlp
+  { kg_por_unidade, ad_rem_icms_ret, uf_cons })` reescreve o item montado como mercadoria comum
+  para a forma que a SEFAZ exige no GLP (NCM 2711.19.10): ICMS CST 61 (rejeição 960, também no
+  Simples), CFOP 5656/6656, `comb` com ANP 210203001 e `pGLP/pGNn/pGNi` 100/0/0 (855) e unidade
+  tributável KG com `qTrib = qCom × kg` (854). A unidade comercial e o preço não mudam. Item com
+  grupo IBS/CBS sai CST 620 / cClassTrib 620006 com `gIBSCBSMono/gMonoRet` = kg × `v_ibs_kg` /
+  `v_cbs_kg` (`RevendaGlp`; zero vale); `glp::CST_IBSCBS` e `glp::CLASS_TRIB_IBSCBS`.
+  `glp::ncm_glp` e `glp::cfop_glp` auxiliares. Autorizado em homologação SP (NF-e e NFC-e).
+- **IBS/CBS monofásico de combustível na NF-e/NFC-e (13-12-2026):** `IbsCbs::monofasia` com
+  `MonofasiaIbsCbs::RetidaAnteriormente { v_ibs, v_cbs }` monta `gIBSCBSMono/gMonoRet` (CST 620,
+  cClassTrib 620006, revenda como a do gás de cozinha) e o total `IBSCBSTot/gMono`. Ad Valorem ×
+  Ad Rem pelo ano do `dhEmi` (NT 2025.002-RTC). No Simples, o item 620 sai sem `gTribSN`
+  (NT 2026.005 §2.3). Autorizado em homologação SP (NF-e e NFC-e com GLP, água, gelo e
+  refrigerante).
+
 ### Fixed
+- **ICMS monofásico — total reprovado no XSD (13-12-2026):** `ICMSTot/qBCMono`, `qBCMonoReten` e
+  `qBCMonoRet` saíam com 4 casas; no total o leiaute pede `TDec_1302` (2 casas). Toda nota com
+  CST 02/15/53/61 era recusada na validação local.
 - **NF-e/NFC-e — rejeição 297 com apóstrofo ou aspas em texto livre (11-12-2026):** o
   destinatário, a entrega, os eventos (justificativa do cancelamento, texto da CC-e) e a
   inutilização escreviam `'` e `"` como `&apos;`/`&quot;`. A assinatura é calculada sobre esse

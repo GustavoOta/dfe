@@ -272,6 +272,7 @@ IbsCbs {
     v_ibs_mun: Decimal::ZERO, v_cbs: Decimal::ZERO,
     calcular: true,                     // a crate calcula vBC e valores
     p_red_ibs: None, p_red_cbs: None,   // pRedIBS / pRedCBS do cClassTrib
+    monofasia: None,                    // só com CST 620 (combustível), abaixo
 }
 ```
 
@@ -293,6 +294,57 @@ IbsCbs {
   desses CSTs saírem só com `CST` + `cClassTrib` (sem `gIBSCBS`, opcional no XSD) — ex.: entrada de
   produtor rural não contribuinte (410/410014). Esses itens não somam na base nem nos valores
   regulares. Nos grupos regulares de total, `vCredPres` e `vCredPresCondSus` saem `0.00`.
+
+### Combustível monofásico (CST 620) — `IbsCbs::monofasia`
+
+Revenda de combustível com IBS/CBS cobrados anteriormente (cClassTrib **620006**), como o gás de
+cozinha: informe os valores retidos na etapa anterior, correspondentes à quantidade do item.
+
+```rust
+use dfe::tipos::MonofasiaIbsCbs;
+
+IbsCbs {
+    cst: "620".into(), class_trib: "620006".into(),
+    // v_bc, alíquotas e `calcular` são ignorados no CST 620
+    monofasia: Some(MonofasiaIbsCbs::RetidaAnteriormente { v_ibs: dec!(0.13), v_cbs: dec!(1.17) }),
+    ..
+}
+```
+
+- Sai `gIBSCBSMono/gMonoRet` no lugar do `gIBSCBS` (e do `gTribSN` no Simples, NT 2026.005 §2.3),
+  com `vTotIBSMonoItem`/`vTotCBSMonoItem` em `0.00`, e o total `IBSCBSTot/gMono`.
+- O grupo segue o **ano do `dhEmi`**: IBS Ad Valorem até 2028 (Ad Rem depois); CBS Ad Valorem só
+  em 2026 (Ad Rem a partir de 2027).
+- CST 620 sem `monofasia`, ou `monofasia` em outro CST, é `DfeError::Validacao` antes de assinar.
+- Refinaria, importação, retenção e mistura de etanol (620001–620005) ainda não são montadas.
+- No GLP a SEFAZ exige também **`uTrib` KG** (P13 = `q_trib` 13, rejeição 854) e o **ICMS
+  monofásico CST 61** com o grupo `comb` (rejeição 960), inclusive no Simples. Use `glp::aplicar`.
+
+### Gás de cozinha (GLP) — `dfe::emissao::glp`
+
+Monte o botijão como mercadoria comum (UN, CFOP e ICMS do cadastro) e passe pelo `aplicar`:
+
+```rust
+use dfe::emissao::glp::{self, RevendaGlp};
+
+if glp::ncm_glp(&det.ncm) {
+    glp::aplicar(&mut det, &RevendaGlp {
+        kg_por_unidade: 13.0,      // P13
+        ad_rem_icms_ret: 1.4709,   // ICMS retido por kg do convênio vigente
+        uf_cons: "SP".into(),      // usada se o item não trouxer comb.uf_cons
+        v_ibs_kg: Decimal::ZERO,   // IBS retido por kg (gMonoRet); zero até a tabela oficial
+        v_cbs_kg: Decimal::ZERO,   // CBS retida por kg
+    })?;
+}
+```
+
+Sai ICMS CST 61 (`qBCMonoRet = qTrib`), CFOP x656 no lugar de venda comum (x101–x104,
+x401–x405; o resto fica), `comb` (ANP 210203001, `pGLP` 100, `pGNn`/`pGNi` 0) e `uTrib` KG com
+`qTrib = qCom × kg` e `vUnTrib = vProd ÷ qTrib`. `uCom`, `qCom` e `vUnCom` não mudam. Se o item
+já leva `ibs_cbs`, ele vira CST 620 / cClassTrib 620006 com `monofasia =
+RetidaAnteriormente { v_ibs: kg × v_ibs_kg, v_cbs: kg × v_cbs_kg }` (2 casas); item sem o grupo
+continua sem. Peso, ICMS
+por kg ou UF de consumo ausentes = `DfeError::Validacao` com o nome do produto.
 
 ### Simples Nacional na NF-e e NFC-e
 

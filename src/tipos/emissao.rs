@@ -888,6 +888,25 @@ pub struct IbsCbs {
     /// Idem para a CBS (`pRedCBS` do `cClassTrib`) → `gCBS/gRed`.
     #[serde(default)]
     pub p_red_cbs: Option<Decimal>,
+    /// Tributação monofásica de combustível (CST 620): monta `gIBSCBSMono` no lugar do
+    /// `gIBSCBS` (e do `gTribSN` do Simples, NT 2026.005 §2.3). Obrigatório com CST 620 e
+    /// recusado nos demais. Com ela, `v_bc`, alíquotas e `calcular` são ignorados.
+    #[serde(default)]
+    pub monofasia: Option<MonofasiaIbsCbs>,
+}
+
+/// Tributação monofásica do IBS/CBS sobre combustíveis (LC 214/2025, art. 172 a 180).
+///
+/// A crate escolhe o grupo pelo ano do `dhEmi` (NT 2025.002-RTC, UB85a/UB90/UB95a/UB100): o IBS
+/// vai em Ad Valorem até 2028 e em Ad Rem depois; a CBS, em Ad Valorem só em 2026 e em Ad Rem a
+/// partir de 2027.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum MonofasiaIbsCbs {
+    /// Combustível com IBS/CBS cobrados anteriormente na cadeia (`gMonoRet`; cClassTrib 620006,
+    /// art. 180): a revenda ao consumidor, como o gás de cozinha. `v_ibs`/`v_cbs` = valores
+    /// retidos anteriormente, correspondentes à quantidade do item. Os totais do item
+    /// (`vTotIBSMonoItem`/`vTotCBSMonoItem`) saem zerados: nada é devido nesta etapa.
+    RetidaAnteriormente { v_ibs: Decimal, v_cbs: Decimal },
 }
 
 impl IbsCbs {

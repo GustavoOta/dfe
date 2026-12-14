@@ -29,8 +29,29 @@ pub struct IBSCBSTot {
     /// Grupo total da CBS
     #[serde(rename = "gCBS", skip_serializing_if = "Option::is_none")]
     pub g_cbs: Option<GCBS>,
+    /// Grupo total da monofasia (W57): vai quando algum item tem `gIBSCBSMono`.
+    #[serde(rename = "gMono", skip_serializing_if = "Option::is_none")]
+    pub g_mono: Option<TotaisMonofasiaXml>,
     #[serde(rename = "gTribSN", skip_serializing_if = "Option::is_none")]
     pub g_trib_sn: Option<TotaisSimplesXml>,
+}
+
+/// `IBSCBSTot/gMono`: Σ dos itens (W58 a W59d). A crate só monta a parte cobrada anteriormente,
+/// então próprio e retenção saem `0.00`.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TotaisMonofasiaXml {
+    #[serde(rename = "vIBSMono")]
+    pub v_ibs_mono: String,
+    #[serde(rename = "vCBSMono")]
+    pub v_cbs_mono: String,
+    #[serde(rename = "vIBSMonoReten")]
+    pub v_ibs_mono_reten: String,
+    #[serde(rename = "vCBSMonoReten")]
+    pub v_cbs_mono_reten: String,
+    #[serde(rename = "vIBSMonoRet")]
+    pub v_ibs_mono_ret: String,
+    #[serde(rename = "vCBSMonoRet")]
+    pub v_cbs_mono_ret: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -216,6 +237,8 @@ pub fn total_process(
     let mut cbs_dif_total = Decimal::ZERO;
     let mut cbs_dev_trib_total = Decimal::ZERO;
     let mut totais_simples: Option<(Decimal, Decimal)> = None;
+    // (vIBSMonoRet, vCBSMonoRet) somados dos itens com gIBSCBSMono.
+    let mut totais_mono: Option<(Decimal, Decimal)> = None;
     let valor_rtc = |v: &str| Decimal::from_str_exact(v)
         .map_err(|e| crate::error::DfeError::Xml(format!("Valor de IBS/CBS inválido ({v}): {e}")));
 
@@ -258,6 +281,15 @@ pub fn total_process(
                 *ibs += valor_rtc(&grupo_ibs.v_ibs)?;
             }
             *cbs += valor_rtc(&grupo.g_cbs.v_cbs)?;
+        }
+        if let Some(g) = det.imposto.ibs_cbs.as_ref().and_then(|ib| ib.g_ibscbs_mono.as_ref()) {
+            let (ibs, cbs) = totais_mono.get_or_insert((Decimal::ZERO, Decimal::ZERO));
+            if let Some(grupo) = g.g_ibs_ad_valorem.as_ref().or(g.g_ibs_ad_rem.as_ref()) {
+                *ibs += valor_rtc(&grupo.g_mono_ret.v_ibs_mono_ret)?;
+            }
+            if let Some(grupo) = g.g_cbs_ad_valorem.as_ref().or(g.g_cbs_ad_rem.as_ref()) {
+                *cbs += valor_rtc(&grupo.g_mono_ret.v_cbs_mono_ret)?;
+            }
         }
         if let Some(g_ibscbs) = det.imposto.ibs_cbs.as_ref().and_then(|i| i.g_ibscbs.as_ref()) {
             tem_grupo_regular = true;
@@ -344,6 +376,14 @@ pub fn total_process(
                 v_cred_pres: Decimal::new(0, 2),
                 v_cred_pres_cond_sus: Decimal::new(0, 2),
             }),
+            g_mono: totais_mono.map(|(ibs, cbs)| TotaisMonofasiaXml {
+                v_ibs_mono: fmt_rtc(Decimal::ZERO, 2),
+                v_cbs_mono: fmt_rtc(Decimal::ZERO, 2),
+                v_ibs_mono_reten: fmt_rtc(Decimal::ZERO, 2),
+                v_cbs_mono_reten: fmt_rtc(Decimal::ZERO, 2),
+                v_ibs_mono_ret: fmt_rtc(ibs, 2),
+                v_cbs_mono_ret: fmt_rtc(cbs, 2),
+            }),
             g_trib_sn: totais_simples.map(|(ibs, cbs)| TotaisSimplesXml {
                 v_ibs: fmt_rtc(ibs, 2),
                 v_cbs: fmt_rtc(cbs, 2),
@@ -365,11 +405,12 @@ pub fn total_process(
         v_st:           fmt_dec(total_v_st, 2),
         v_fcpst:        fmt_dec(total_v_fcpst, 2),
         v_fcpst_ret:    fmt_dec(v_fcpst_ret_items + total.v_fcpst_ret, 2),
-        q_bc_mono:         mono.map(|m| fmt_dec(m[0], 4)),
+        // ICMSTot: quantidades em TDec_1302 (2 casas); no item são TDec_1104v.
+        q_bc_mono:         mono.map(|m| fmt_dec(m[0], 2)),
         v_icms_mono:       mono.map(|m| fmt_dec(m[1], 2)),
-        q_bc_mono_reten:   mono.map(|m| fmt_dec(m[2], 4)),
+        q_bc_mono_reten:   mono.map(|m| fmt_dec(m[2], 2)),
         v_icms_mono_reten: mono.map(|m| fmt_dec(m[3], 2)),
-        q_bc_mono_ret:     mono.map(|m| fmt_dec(m[4], 4)),
+        q_bc_mono_ret:     mono.map(|m| fmt_dec(m[4], 2)),
         v_icms_mono_ret:   mono.map(|m| fmt_dec(m[5], 2)),
         v_prod:         fmt_dec(v_prod, 2),
         v_frete:        fmt_dec(v_frete_efetivo, 2),

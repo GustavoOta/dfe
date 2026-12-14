@@ -62,6 +62,10 @@ pub(super) async fn build_signed_xml(nfe: NFeInterno) -> Result<SignedNfe> {
 
     let dh_emi = nfe.ide.dh_emi.clone().unwrap_or_else(get_current_date_time);
     let dh_emi_para_qrcode = dh_emi.clone();
+    // Ad Rem × Ad Valorem da monofasia vão pelo ano do dhEmi (NT 2025.002-RTC, UB85a/UB95a).
+    let ano_emissao = DateTime::parse_from_rfc3339(&dh_emi)
+        .map(|data| data.year())
+        .unwrap_or_else(|_| chrono::Local::now().year());
     let ano_fato_gerador = nfe.data_fato_gerador.map(|data| data.year()).or_else(|| {
         DateTime::parse_from_rfc3339(&dh_emi).ok().map(|data| data.year())
     });
@@ -144,6 +148,7 @@ pub(super) async fn build_signed_xml(nfe: NFeInterno) -> Result<SignedNfe> {
         ano_fato_gerador,
     )?;
     tirar_grupo_ibscbs(&mut dets, &nfe.ibscbs_sem_grupo);
+    super::monofasia::aplicar(&nfe.det, &mut dets, ano_emissao)?;
     if let Some(simples) = &nfe.simples_nacional {
         simples.aplicar(nfe.emit.crt, nfe.ide.fin_nfe, &mut dets)?;
     }

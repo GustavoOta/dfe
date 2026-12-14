@@ -1,6 +1,8 @@
 mod det;
 mod rtc;
 pub mod simples_nacional;
+pub mod glp;
+mod monofasia;
 mod det_process;
 mod icms_calc;
 mod emit;

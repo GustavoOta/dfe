@@ -32,6 +32,7 @@ fn ibs_cbs_de_hoje() -> IbsCbs {
         calcular: true,
         p_red_ibs: None,
         p_red_cbs: None,
+        monofasia: None,
     }
 }
 

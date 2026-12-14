@@ -114,10 +114,15 @@ impl SimplesNacional {
                 .ibs_cbs
                 .as_mut()
                 .ok_or_else(|| erro("informe CST e cClassTrib de IBS/CBS."))?;
-            if ibs.cst == "620" {
-                return Err(erro("a monofasia exige gIBSCBSMono."));
-            }
             det.prod.c_ativ_sn = Some(entrada.c_ativ_sn.clone());
+            // NT 2026.005 §2.3: com CST 620 vai o gIBSCBSMono e nunca o gTribSN, em qualquer
+            // regime do Simples. O grupo já foi montado por `monofasia::aplicar`.
+            if super::monofasia::cst_monofasico(&ibs.cst) {
+                if ibs.g_ibscbs_mono.is_none() {
+                    return Err(erro("a monofasia exige gIBSCBSMono."));
+                }
+                continue;
+            }
             if !regime.usa_grupo_regular()
                 || super::CSTS_IBSCBS_SEM_GRUPO_REGULAR.contains(&ibs.cst.as_str())
             {
@@ -315,6 +320,7 @@ mod tests {
                 v_cbs: Decimal::ZERO,
                 p_red_ibs: None,
                 p_red_cbs: None,
+                monofasia: None,
             }),
             ..Default::default()
         };

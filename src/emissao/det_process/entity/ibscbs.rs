@@ -17,6 +17,9 @@ pub struct IBSCBSProcess {
     /// `xs:choice minOccurs="0"`), só quando o emissor pede por [`crate::NFeBuilder::ibscbs_sem_grupo`].
     #[serde(rename = "gIBSCBS", skip_serializing_if = "Option::is_none")]
     pub g_ibscbs: Option<GIBSCBS>,
+    /// Monofasia de combustível (CST 620). Exclui o `gIBSCBS` (mesma `xs:choice` no XSD).
+    #[serde(rename = "gIBSCBSMono", skip_serializing_if = "Option::is_none")]
+    pub g_ibscbs_mono: Option<GIBSCBSMono>,
     #[serde(rename = "gTribSN", skip_serializing_if = "Option::is_none")]
     pub g_trib_sn: Option<super::super::super::simples_nacional::TribSimplesXml>,
 }
@@ -43,9 +46,57 @@ impl Default for IBSCBSProcess {
                     ..Default::default()
                 },
             }),
+            g_ibscbs_mono: None,
             g_trib_sn: None,
         }
     }
+}
+
+
+/// Grupo `gIBSCBSMono` (TMonofasia). Hoje só a parte cobrada anteriormente (`gMonoRet`), da
+/// revenda: no XSD cada tributo tem a escolha Ad Rem × Ad Valorem, decidida pelo ano.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct GIBSCBSMono {
+    #[serde(rename = "gIBSMonoAdRem", skip_serializing_if = "Option::is_none")]
+    pub g_ibs_ad_rem: Option<GMonoIbs>,
+    #[serde(rename = "gIBSMonoAdValorem", skip_serializing_if = "Option::is_none")]
+    pub g_ibs_ad_valorem: Option<GMonoIbs>,
+    #[serde(rename = "gCBSMonoAdRem", skip_serializing_if = "Option::is_none")]
+    pub g_cbs_ad_rem: Option<GMonoCbs>,
+    #[serde(rename = "gCBSMonoAdValorem", skip_serializing_if = "Option::is_none")]
+    pub g_cbs_ad_valorem: Option<GMonoCbs>,
+    /// `vIBSMono + vIBSMonoReten` do item (UB105a). 13v2
+    #[serde(rename = "vTotIBSMonoItem")]
+    pub v_tot_ibs: String,
+    /// `vCBSMono + vCBSMonoReten` do item (UB105b). 13v2
+    #[serde(rename = "vTotCBSMonoItem")]
+    pub v_tot_cbs: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct GMonoIbs {
+    #[serde(rename = "gMonoRet")]
+    pub g_mono_ret: GMonoRetIbs,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct GMonoRetIbs {
+    /// Valor do IBS retido anteriormente 13v2
+    #[serde(rename = "vIBSMonoRet")]
+    pub v_ibs_mono_ret: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct GMonoCbs {
+    #[serde(rename = "gMonoRet")]
+    pub g_mono_ret: GMonoRetCbs,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct GMonoRetCbs {
+    /// Valor da CBS retida anteriormente 13v2
+    #[serde(rename = "vCBSMonoRet")]
+    pub v_cbs_mono_ret: String,
 }
 
 
